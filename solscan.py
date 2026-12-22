@@ -488,94 +488,113 @@ def w(teks, kode):
     return f"\033[{kode}m{teks}\033[0m"
 
 
+# Palet lembut 256-warna: tidak neon, enak di mata di layar gelap
+C_HIJAU = "38;5;71"
+C_MERAH = "38;5;167"
+C_KUNING = "38;5;179"
+C_CYAN = "38;5;73"
+C_BIRU = "38;5;68"
+C_ABU = "38;5;245"
+C_PUTIH = "38;5;252"
+
+
+def lebar_layar():
+    return max(42, min(shutil.get_terminal_size().columns, 58))
+
+
 def w_persen(x):
     teks = f"{x:+.1f}%"
-    return w(teks, "32" if x > 0 else "31" if x < 0 else "37")
+    return w(teks, C_HIJAU if x > 0 else C_MERAH if x < 0 else C_ABU)
 
 
 def w_grade(skor):
     g = grade(skor)
-    kode = {"A": "1;42;30", "B": "1;46;30",
-            "C": "1;43;30", "D": "1;41;37"}[g]
+    kode = {"A": "48;5;65;38;5;255", "B": "48;5;66;38;5;255",
+            "C": "48;5;136;38;5;255", "D": "48;5;131;38;5;255"}[g]
     return w(f" {g} {skor:.0f} ", kode)
 
 
 def w_peluang(t):
     p = peluang(t)
     if p.startswith("TINGGI"):
-        return w(p, "1;32")
+        return w(p, C_HIJAU)
     if p == "SEDANG":
-        return w(p, "1;36")
+        return w(p, C_CYAN)
     if "berat" in p:
-        return w(p, "1;31")
-    return w(p, "33")
+        return w(p, C_MERAH)
+    return w(p, C_KUNING)
 
 
 def baris_bungkus(awalan, isi, kode):
-    lebar = max(40, min(shutil.get_terminal_size().columns, 100))
+    lebar = lebar_layar()
     for baris in textwrap.wrap(isi, width=lebar - len(awalan)):
-        print(w(awalan, kode) + w(baris, kode))
+        print(w(awalan + baris, kode))
         awalan = " " * len(awalan)
 
 
 def tampilkan(hasil, top):
     jam = datetime.now().strftime("%H:%M:%S")
-    lebar = max(40, min(shutil.get_terminal_size().columns, 100))
-    judul = f" SOLANA MEME SCAN  {jam}  |  {len(hasil)} lolos saring "
+    lebar = lebar_layar()
     print()
-    print(w("╔" + "═" * (lebar - 2) + "╗", "1;36"))
-    print(w("║" + judul.center(lebar - 2) + "║", "1;36"))
-    print(w("╚" + "═" * (lebar - 2) + "╝", "1;36"))
+    print(w("─" * lebar, C_CYAN))
+    print(w(f"SOLANA MEME SCAN  {jam}", C_PUTIH)
+          + w(f"   {len(hasil)} lolos saring", C_ABU))
+    print(w("─" * lebar, C_CYAN))
     if not hasil:
         print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
-                "33"))
+                C_KUNING))
         return
+
+    def sel(label, nilai, kode=C_PUTIH):
+        nilai = str(nilai)
+        return (w(f"{label:<8s}", C_ABU) + w(nilai, kode)
+                + " " * max(1, 13 - len(nilai)))
+
+    def sel_persen(label, x):
+        nilai = f"{x:+.1f}%"
+        return (w(f"{label:<8s}", C_ABU) + w_persen(x)
+                + " " * max(1, 13 - len(nilai)))
+
     for i, t in enumerate(hasil[:top], 1):
-        rug = (w(f"rug:{t['rug']}", "32" if t["rug"] <= 25 else
-                 "33" if t["rug"] < 70 else "1;31")
-               if t["rug"] is not None else w("rug:?", "2"))
+        rug = (w(f"rug:{t['rug']}",
+                 C_HIJAU if t["rug"] <= 25 else
+                 C_KUNING if t["rug"] < 70 else C_MERAH)
+               if t["rug"] is not None else w("rug:?", C_ABU))
         print()
-        print(f"{w(f'{i:>2}.', '1;37')} {w_grade(t['skor'])} "
-              f"{w(t['simbol'], '1;37')} "
-              f"{w(t['nama'][:24], '2')} "
-              f"{w('@' + t['dex'], '36')} {rug}")
-        def sel(label, nilai, lebar, kode="1;37"):
-            nilai = str(nilai)
-            return (w(label, "2") + " " + w(nilai, kode)
-                    + " " * max(1, lebar - len(nilai)))
-
-        def sel_persen(label, x, lebar=12):
-            nilai = f"{x:+.1f}%"
-            return (w(label, "2") + " " + w_persen(x)
-                    + " " * max(1, lebar - len(nilai)))
-
-        print("    " + sel("liq", fmt_usd(t["liq"]), 10)
-              + sel("vol1j", fmt_usd(t["vol1"]), 10)
-              + sel("mcap", fmt_usd(t["mcap"]), 10)
-              + w("umur", "2") + " " + fmt_umur(t["umur_jam"]))
+        print(f"{w(f'{i:>2}.', C_ABU)} {w_grade(t['skor'])} "
+              f"{w(t['simbol'][:16], C_PUTIH)} "
+              f"{w('@' + t['dex'], C_CYAN)} {rug}")
+        if t["nama"] and t["nama"].lower() != t["simbol"].lower():
+            print(w(f"    {t['nama'][:lebar - 4]}", C_ABU))
+        print("    " + sel("liq", fmt_usd(t["liq"]))
+              + sel("vol1j", fmt_usd(t["vol1"])))
+        print("    " + sel("mcap", fmt_usd(t["mcap"]))
+              + sel("umur", fmt_umur(t["umur_jam"])))
         print("    " + sel_persen("5m", t["chg5"])
-              + sel_persen("1j", t["chg1"])
-              + sel_persen("6j", t["chg6"])
-              + w("beli/jual", "2") + " "
-              + w(t["buys1"], "32") + "/" + w(t["sells1"], "31"))
+              + sel_persen("1j", t["chg1"]))
+        print("    " + sel_persen("6j", t["chg6"])
+              + w(f"{'beli':<8s}", C_ABU)
+              + w(t["buys1"], C_HIJAU) + w("/", C_ABU)
+              + w(t["sells1"], C_MERAH))
+        print("    " + w(f"{'peluang':<8s}", C_ABU) + w_peluang(t))
         if t["harga"] > 0:
             target = "$" + format(t["harga"] * 1.7, ".8g")
-            print(f"    {w('peluang', '2')} {w_peluang(t)}  "
-                  f"{w('harga', '2')} ${t['harga']:.8g} "
-                  f"{w('-> +70%', '2')} {w(target, '1;32')}")
+            print("    " + w(f"{'harga':<8s}", C_ABU)
+                  + w(f"${t['harga']:.8g}", C_PUTIH)
+                  + w("  -> +70% ", C_ABU) + w(target, C_HIJAU))
         if t["alasan"]:
-            baris_bungkus("    + ", ", ".join(t["alasan"]), "32")
+            baris_bungkus("    + ", ", ".join(t["alasan"]), C_HIJAU)
         if t["bendera"]:
-            baris_bungkus("    ! ", ", ".join(t["bendera"]), "31")
+            baris_bungkus("    ! ", ", ".join(t["bendera"]), C_MERAH)
         if t["rug_risiko"]:
             baris_bungkus("    ! ", "RugCheck: "
-                          + ", ".join(t["rug_risiko"][:4]), "33")
-        print(w(f"    {t['mint']}", "2"))
+                          + ", ".join(t["rug_risiko"][:4]), C_KUNING)
+        print(w(f"    {t['mint']}", C_ABU))
         if t["url"]:
-            print(w(f"    {t['url']}", "34"))
-        print(w("    " + "─" * (lebar - 4), "2"))
-    print(w("Ingat: skor = layak dilihat, BUKAN sinyal beli. "
-            "Cek holder & authority sebelum apa pun.", "1;33"))
+            print(w(f"    {t['url']}", C_BIRU))
+        print(w("    " + "·" * (lebar - 4), C_ABU))
+    print(w("Ingat: skor = layak dilihat, BUKAN sinyal beli.", C_KUNING))
+    print(w("Cek holder & authority sebelum apa pun.", C_KUNING))
 
 
 def simpan_csv(hasil, berkas):
@@ -711,14 +730,14 @@ def banner():
         print("\033[2J\033[H", end="")  # pindah ke layar/menu baru
     lebar = shutil.get_terminal_size().columns
     kata = "MADINZGOD"
-    warna_baris = ["1;36", "1;32", "1;33", "1;32", "1;36"]
+    warna_baris = [C_CYAN, C_HIJAU, C_KUNING, C_HIJAU, C_CYAN]
     for baris in range(5):
         teks = " ".join(HURUF_BESAR[h][baris] for h in kata)
         print(w(teks.center(lebar), warna_baris[baris]))
     print()
-    print(w("SOLANA MEME COIN SCANNER".center(lebar), "1;37"))
+    print(w("SOLANA MEME COIN SCANNER".center(lebar), C_PUTIH))
     print(w("saring peluang - bukan sinyal beli".center(lebar), "2"))
-    print(w("═" * min(lebar, 60), "36"))
+    print(w("═" * min(lebar, 60), C_CYAN))
 
 
 def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
@@ -730,7 +749,7 @@ def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
             hasil = scan(min_liq=min_liq, maks_umur_jam=maks_umur,
                          pakai_rugcheck=pakai_rugcheck)
         except Exception as e:
-            print(w(f"Gagal scan: {e}. Cek koneksi internet.", "31"))
+            print(w(f"Gagal scan: {e}. Cek koneksi internet.", C_MERAH))
             if not watch:
                 return 1
             time.sleep(watch)
@@ -771,17 +790,17 @@ def menu():
             ("0", "Keluar", ""),
         ]
         for nomor, judul, ket in pilihan:
-            print(f"  {w('[' + nomor + ']', '1;36')} "
-                  f"{w(judul, '1;37')}"
+            print(f"  {w('[' + nomor + ']', C_CYAN)} "
+                  f"{w(judul, C_PUTIH)}"
                   + " " * max(1, 22 - len(judul)) + w(ket, "2"))
         print()
         try:
-            jawab = input(w("  Pilih menu: ", "1;33")).strip()
+            jawab = input(w("  Pilih menu: ", C_KUNING)).strip()
         except (EOFError, KeyboardInterrupt):
             print("\nKeluar.")
             return 0
         if jawab == "0":
-            print(w("Sampai jumpa, MADINZGOD.", "1;32"))
+            print(w("Sampai jumpa, MADINZGOD.", C_HIJAU))
             return 0
         elif jawab == "1":
             jalankan_scan()
@@ -792,11 +811,11 @@ def menu():
         elif jawab == "4":
             evaluasi()
         elif jawab == "5":
-            mint = input(w("  Alamat mint: ", "1;33")).strip()
+            mint = input(w("  Alamat mint: ", C_KUNING)).strip()
             if mint:
                 cek_satu(mint)
         else:
-            print(w("Pilihan tidak dikenal, ketik angka 0-5.", "31"))
+            print(w("Pilihan tidak dikenal, ketik angka 0-5.", C_MERAH))
             time.sleep(1)
             continue
         try:
