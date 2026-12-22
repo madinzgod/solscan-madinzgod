@@ -45,10 +45,33 @@ def warna(teks, kode):
     return teks
 
 
-def tanya_ai(pesan):
+BERKAS_KEY = os.path.expanduser("~/.madinzcode-key")
+
+
+def baca_key():
     key = os.environ.get("SUBQ_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        with open(BERKAS_KEY) as f:
+            key = f.read().strip()
+        if key:
+            return key
+    except OSError:
+        pass
+    import getpass
+    key = getpass.getpass("Tempel API key SubQ (sekali aja): ").strip()
+    if key:
+        with open(BERKAS_KEY, "w") as f:
+            f.write(key)
+        os.chmod(BERKAS_KEY, 0o600)
+    return key
+
+
+def tanya_ai(pesan):
+    key = baca_key()
     if not key:
-        print('SUBQ_API_KEY belum diset. export SUBQ_API_KEY="key-lo"')
+        print("API key kosong.")
         return None
     body = json.dumps({"model": MODEL, "messages": pesan}).encode()
     req = urllib.request.Request(
