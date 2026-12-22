@@ -382,14 +382,18 @@ def scan(min_liq=3000, maks_umur_jam=None, pakai_rugcheck=True):
     # likuiditas < $20rb, RugCheck > 25, atau bendera berat tidak
     # boleh masuk A seberapa pun bagusnya momentumnya.
     for t in hasil:
-        berat = any(k in " ".join(t["bendera"]) for k in
-                    ("DUMP", "RUGCHECK BAHAYA", "wash/bot",
-                     "SUDAH PUMP", "MINT AUTHORITY", "FREEZE"))
-        if t["skor"] >= 75 and (berat or (t["liq"] or 0) < 20_000
-                                or (t["rug"] is not None and t["rug"] > 25)):
-            t["skor"] = 74.0
+        gerbang_a(t)
     hasil.sort(key=lambda t: t["skor"], reverse=True)
     return hasil
+
+
+def gerbang_a(t):
+    berat = any(k in " ".join(t["bendera"]) for k in
+                ("DUMP", "RUGCHECK BAHAYA", "wash/bot",
+                 "SUDAH PUMP", "MINT AUTHORITY", "FREEZE"))
+    if t["skor"] >= 75 and (berat or (t["liq"] or 0) < 20_000
+                            or (t["rug"] is not None and t["rug"] > 25)):
+        t["skor"] = 74.0
 
 
 def terapkan_rugcheck(t):
@@ -536,18 +540,19 @@ def baris_bungkus(awalan, isi, kode):
         awalan = " " * len(awalan)
 
 
-def tampilkan(hasil, top):
+def kepala_tampilan(jumlah):
     jam = datetime.now().strftime("%H:%M:%S")
     lebar = lebar_layar()
     print()
     print(w("─" * lebar, C_CYAN))
     print(w(f"SOLANA MEME SCAN  {jam}", C_PUTIH)
-          + w(f"   {len(hasil)} lolos saring", C_ABU))
+          + w(f"   {jumlah} lolos saring", C_ABU))
     print(w("─" * lebar, C_CYAN))
-    if not hasil:
-        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
-                C_KUNING))
-        return
+    sys.stdout.flush()
+
+
+def tampilkan_token(i, t):
+    lebar = lebar_layar()
 
     def sel(label, nilai, kode=C_PUTIH):
         nilai = str(nilai)
@@ -559,46 +564,82 @@ def tampilkan(hasil, top):
         return (w(f"{label:<8s}", C_ABU) + w_persen(x)
                 + " " * max(1, 13 - len(nilai)))
 
-    for i, t in enumerate(hasil[:top], 1):
-        rug = (w(f"rug:{t['rug']}",
-                 C_HIJAU if t["rug"] <= 25 else
-                 C_KUNING if t["rug"] < 70 else C_MERAH)
-               if t["rug"] is not None else w("rug:?", C_ABU))
-        print()
-        print(f"{w(f'{i:>2}.', C_ABU)} {w_grade(t['skor'])} "
-              f"{w(t['simbol'][:16], C_PUTIH)} "
-              f"{w('@' + t['dex'], C_CYAN)} {rug}")
-        if t["nama"] and t["nama"].lower() != t["simbol"].lower():
-            print(w(f"    {t['nama'][:lebar - 4]}", C_ABU))
-        print("    " + sel("liq", fmt_usd(t["liq"]))
-              + sel("vol1j", fmt_usd(t["vol1"])))
-        print("    " + sel("mcap", fmt_usd(t["mcap"]))
-              + sel("umur", fmt_umur(t["umur_jam"])))
-        print("    " + sel_persen("5m", t["chg5"])
-              + sel_persen("1j", t["chg1"]))
-        print("    " + sel_persen("6j", t["chg6"])
-              + w(f"{'beli':<8s}", C_ABU)
-              + w(t["buys1"], C_HIJAU) + w("/", C_ABU)
-              + w(t["sells1"], C_MERAH))
-        print("    " + w(f"{'peluang':<8s}", C_ABU) + w_peluang(t))
-        if t["harga"] > 0:
-            target = "$" + format(t["harga"] * 1.7, ".8g")
-            print("    " + w(f"{'harga':<8s}", C_ABU)
-                  + w(f"${t['harga']:.8g}", C_PUTIH)
-                  + w("  -> +70% ", C_ABU) + w(target, C_HIJAU))
-        if t["alasan"]:
-            baris_bungkus("    + ", ", ".join(t["alasan"]), C_HIJAU)
-        if t["bendera"]:
-            baris_bungkus("    ! ", ", ".join(t["bendera"]), C_MERAH)
-        if t["rug_risiko"]:
-            baris_bungkus("    ! ", "RugCheck: "
-                          + ", ".join(t["rug_risiko"][:4]), C_KUNING)
-        print(w(f"    {t['mint']}", C_ABU))
-        if t["url"]:
-            print(w(f"    {t['url']}", C_BIRU))
-        print(w("    " + "·" * (lebar - 4), C_ABU))
+    rug = (w(f"rug:{t['rug']}",
+             C_HIJAU if t["rug"] <= 25 else
+             C_KUNING if t["rug"] < 70 else C_MERAH)
+           if t["rug"] is not None else w("rug:?", C_ABU))
+    print()
+    print(f"{w(f'{i:>2}.', C_ABU)} {w_grade(t['skor'])} "
+          f"{w(t['simbol'][:16], C_PUTIH)} "
+          f"{w('@' + t['dex'], C_CYAN)} {rug}")
+    if t["nama"] and t["nama"].lower() != t["simbol"].lower():
+        print(w(f"    {t['nama'][:lebar - 4]}", C_ABU))
+    print("    " + sel("liq", fmt_usd(t["liq"]))
+          + sel("vol1j", fmt_usd(t["vol1"])))
+    print("    " + sel("mcap", fmt_usd(t["mcap"]))
+          + sel("umur", fmt_umur(t["umur_jam"])))
+    print("    " + sel_persen("5m", t["chg5"])
+          + sel_persen("1j", t["chg1"]))
+    print("    " + sel_persen("6j", t["chg6"])
+          + w(f"{'beli':<8s}", C_ABU)
+          + w(t["buys1"], C_HIJAU) + w("/", C_ABU)
+          + w(t["sells1"], C_MERAH))
+    print("    " + w(f"{'peluang':<8s}", C_ABU) + w_peluang(t))
+    if t["harga"] > 0:
+        target = "$" + format(t["harga"] * 1.7, ".8g")
+        print("    " + w(f"{'harga':<8s}", C_ABU)
+              + w(f"${t['harga']:.8g}", C_PUTIH)
+              + w("  -> +70% ", C_ABU) + w(target, C_HIJAU))
+    if t["alasan"]:
+        baris_bungkus("    + ", ", ".join(t["alasan"]), C_HIJAU)
+    if t["bendera"]:
+        baris_bungkus("    ! ", ", ".join(t["bendera"]), C_MERAH)
+    if t["rug_risiko"]:
+        baris_bungkus("    ! ", "RugCheck: "
+                      + ", ".join(t["rug_risiko"][:4]), C_KUNING)
+    print(w(f"    {t['mint']}", C_ABU))
+    if t["url"]:
+        print(w(f"    {t['url']}", C_BIRU))
+    print(w("    " + "·" * (lebar - 4), C_ABU))
+    sys.stdout.flush()
+
+
+def kaki_tampilan():
     print(w("Ingat: skor = layak dilihat, BUKAN sinyal beli.", C_KUNING))
     print(w("Cek holder & authority sebelum apa pun.", C_KUNING))
+
+
+def tampilkan(hasil, top):
+    kepala_tampilan(len(hasil))
+    if not hasil:
+        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
+                C_KUNING))
+        return
+    for i, t in enumerate(hasil[:top], 1):
+        tampilkan_token(i, t)
+    kaki_tampilan()
+
+
+def tampilkan_satu_satu(hasil, top, pakai_rugcheck=True):
+    """Munculin token satu-satu begitu RugCheck-nya selesai,
+    tidak nunggu semuanya beres dulu."""
+    kepala_tampilan(len(hasil))
+    if not hasil:
+        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
+                C_KUNING))
+        return
+    tampil = hasil[:top]
+    if pakai_rugcheck:
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            masa = [ex.submit(terapkan_rugcheck, t) for t in tampil]
+            for i, (t, f) in enumerate(zip(tampil, masa), 1):
+                f.result()
+                gerbang_a(t)
+                tampilkan_token(i, t)
+    else:
+        for i, t in enumerate(tampil, 1):
+            tampilkan_token(i, t)
+    kaki_tampilan()
 
 
 def simpan_csv(hasil, berkas):
@@ -750,14 +791,14 @@ def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
     while True:
         try:
             hasil = scan(min_liq=min_liq, maks_umur_jam=maks_umur,
-                         pakai_rugcheck=pakai_rugcheck)
+                         pakai_rugcheck=False)
         except Exception as e:
             print(w(f"Gagal scan: {e}. Cek koneksi internet.", C_MERAH))
             if not watch:
                 return 1
             time.sleep(watch)
             continue
-        tampilkan(hasil, top)
+        tampilkan_satu_satu(hasil, top, pakai_rugcheck=pakai_rugcheck)
         catat_prediksi(hasil)
         if save:
             simpan_csv(hasil, save)
