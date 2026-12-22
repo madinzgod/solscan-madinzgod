@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "subq/subq-savant-latest",
+  "provider": {
+    "subq": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "SubQ MADINZGOD",
+      "options": {
+        "baseURL": "https://api.subq.ai/v1",
+        "apiKey": "{env:SUBQ_API_KEY}"
+      },
+      "models": {
+        "subq-savant-latest": { "name": "SubQ Savant" }
+      }
+    }
+  }
+}
