@@ -736,7 +736,7 @@ def banner():
         print(w(teks.center(lebar), warna_baris[baris]))
     print()
     print(w("SOLANA MEME COIN SCANNER".center(lebar), C_PUTIH))
-    print(w("saring peluang - bukan sinyal beli".center(lebar), "2"))
+    print(w("saring peluang - bukan sinyal beli  v2.1".center(lebar), C_ABU))
     print(w("═" * min(lebar, 60), C_CYAN))
 
 
@@ -778,6 +778,16 @@ def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
 
 
 def menu():
+    if sys.stdout.isatty():
+        print("\033[?1049h", end="")  # pindah ke layar baru
+    try:
+        return _menu_loop()
+    finally:
+        if sys.stdout.isatty():
+            print("\033[?1049l", end="")  # balik ke layar asal
+
+
+def _menu_loop():
     while True:
         banner()
         print()
