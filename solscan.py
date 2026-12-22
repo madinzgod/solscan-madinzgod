@@ -27,6 +27,8 @@ langsung dibeli. Uang yang dipakai harus uang yang rela hilang.
 """
 
 import argparse
+import pathlib
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
@@ -972,6 +974,139 @@ def tangkap(fungsi, *args, **kwargs):
 
 
 
+def buat_dashboard(hasil, top=15):
+    """Dashboard web: font sans, rounded card beneran, dibuka di Chrome."""
+    import html as html_mod
+    kartu = []
+    for i, t in enumerate(hasil[:top], 1):
+        def pc(x):
+            cls = "pos" if x > 0 else "neg" if x < 0 else "neu"
+            panah = "▲" if x > 0 else "▼" if x < 0 else "■"
+            return f'<span class="{cls}">{panah} {x:+.1f}%</span>'
+        rug = t["rug"]
+        if rug is not None and rug <= 25:
+            status = '<span class="badge aman">✓ VERIFIED</span>'
+        elif rug is not None and rug >= 70:
+            status = '<span class="badge bahaya">⚠ RISK</span>'
+        else:
+            status = '<span class="badge waspada">⚠ CHECK</span>'
+        total = t["buys1"] + t["sells1"]
+        rasio = f"{t['buys1'] / total:.0%}" if total else "?"
+        alasan = " · ".join(html_mod.escape(a) for a in t["alasan"])
+        bendera = " · ".join(html_mod.escape(b) for b in t["bendera"])
+        target = "$" + format(t["harga"] * 1.7, ".8g") if t["harga"] else "?"
+        kartu.append(f"""
+<article class="card">
+  <header>
+    <div><span class="rank">#{i}</span>
+      <span class="simbol">{html_mod.escape(t['simbol'].upper())}</span></div>
+    <span class="badge skor">{grade(t['skor'])}{t['skor']:.0f} ·
+      {peluang(t).replace(' relatif', '')}</span>
+  </header>
+  <div class="harga">${t['harga']:.8g} {pc(t['chg1'])}
+    <span class="kecil">1j</span></div>
+  <div class="target">Target +70% <b>{target}</b>
+    <span class="kecil">{html_mod.escape(t['dex'])}</span></div>
+  <div class="grid">
+    <div><label>Liquidity</label><b>{fmt_usd(t['liq'])}</b></div>
+    <div><label>Volume</label><b>{fmt_usd(t['vol1'])}</b></div>
+    <div><label>Market Cap</label><b>{fmt_usd(t['mcap'])}</b></div>
+    <div><label>Age</label><b>{fmt_umur(t['umur_jam'])}</b></div>
+    <div><label>Buy/Sell</label><b>{t['buys1']}/{t['sells1']}</b></div>
+    <div><label>Buy Ratio</label><b>{rasio}</b></div>
+  </div>
+  <div class="perf">5m {pc(t['chg5'])}&nbsp;&nbsp;1j {pc(t['chg1'])}
+    &nbsp;&nbsp;6j {pc(t['chg6'])}</div>
+  <div class="aman">{status}
+    <span>Rug {rug if rug is not None else '?'}</span>
+    <span>Mint {'✓' if t.get('mint_auth') is False else '⚠'}</span>
+    <span>Freeze {'✓' if t.get('freeze_auth') is False else '⚠'}</span>
+    <span>LP {t['lp_kunci']:.0f}%</span></div>
+  {f'<p class="alasan">✓ {alasan}</p>' if alasan else ''}
+  {f'<p class="bendera">⚠ {bendera}</p>' if bendera else ''}
+  <code>{html_mod.escape(t['mint'])}</code>
+</article>""" if t.get("lp_kunci") is not None else f"""
+<article class="card">
+  <header><div><span class="rank">#{i}</span>
+    <span class="simbol">{html_mod.escape(t['simbol'].upper())}</span></div>
+    <span class="badge skor">{grade(t['skor'])}{t['skor']:.0f}</span></header>
+  <div class="harga">${t['harga']:.8g} {pc(t['chg1'])}</div>
+  <code>{html_mod.escape(t['mint'])}</code>
+</article>""")
+    jam = time.strftime("%H:%M:%S")
+    isi = f"""<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MADINZGOD</title>
+<style>
+*{{box-sizing:border-box;margin:0}}
+body{{background:#080F16;color:#F1F5F9;
+  font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  padding:16px;max-width:720px;margin:auto}}
+h1{{font-size:22px;letter-spacing:2px}}
+.sub{{color:#94A3B8;font-size:13px;margin:4px 0 16px}}
+.card{{background:#101B24;border:1px solid #263746;border-radius:16px;
+  padding:16px;margin-bottom:14px}}
+header{{display:flex;justify-content:space-between;align-items:center}}
+.rank{{color:#36B9FF;font-weight:700;margin-right:8px}}
+.simbol{{font-size:20px;font-weight:800;letter-spacing:.5px}}
+.badge{{background:#172530;border-radius:999px;padding:4px 10px;
+  font-size:12px;font-weight:700}}
+.aman{{color:#20E879}} .bahaya{{color:#FF5364}} .waspada{{color:#FFC247}}
+.harga{{font-size:26px;font-weight:800;margin-top:10px;
+  font-variant-numeric:tabular-nums}}
+.harga span{{font-size:15px}}
+.target{{color:#94A3B8;margin-top:2px}}
+.target b{{color:#20E879}}
+.kecil{{color:#94A3B8;font-size:12px}}
+.grid{{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;
+  margin:14px 0}}
+.grid label{{display:block;color:#94A3B8;font-size:11px;
+  text-transform:uppercase;letter-spacing:1px}}
+.grid b{{font-size:16px;font-variant-numeric:tabular-nums}}
+.perf{{background:#172530;border-radius:10px;padding:9px 12px;
+  font-variant-numeric:tabular-nums}}
+.pos{{color:#20E879}} .neg{{color:#FF5364}} .neu{{color:#94A3B8}}
+.aman{{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px;
+  color:#94A3B8;font-size:13px;align-items:center}}
+.alasan{{color:#20E879;font-size:13px;margin-top:10px;line-height:1.5}}
+.bendera{{color:#FFC247;font-size:13px;margin-top:8px;line-height:1.5}}
+code{{display:block;color:#94A3B8;font-size:11px;margin-top:12px;
+  word-break:break-all}}
+</style></head><body>
+<h1>MADINZGOD</h1>
+<p class="sub">Solana Meme Scan · {jam} · {len(hasil)} lolos saring</p>
+{''.join(kartu)}
+</body></html>"""
+    berkas = pathlib.Path(__file__).resolve().parent / "dashboard.html"
+    berkas.write_text(isi, encoding="utf-8")
+    return berkas
+
+
+def buka_dashboard(top=15, min_liq=3000):
+    hasil = scan(min_liq=min_liq, pakai_rugcheck=False)
+    # rugcheck buat yang ditampilkan
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(terapkan_rugcheck, hasil[:top]))
+    for t in hasil[:top]:
+        gerbang_a(t)
+    hasil.sort(key=lambda t: t["skor"], reverse=True)
+    berkas = buat_dashboard(hasil, top)
+    print(berkas)
+    for perintah in (["termux-open", str(berkas)],
+                     ["xdg-open", str(berkas)]):
+        try:
+            subprocess.Popen(perintah,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+            break
+        except FileNotFoundError:
+            continue
+    return 0
+
+
+
 def menu():
     while True:
         banner()
@@ -982,6 +1117,7 @@ def menu():
             ("3", "Pantau terus", "scan ulang tiap 60 detik + alert"),
             ("4", "Evaluasi prediksi", "ukur akurasi naik 0/20/50/70%"),
             ("5", "Cek satu token", "tempel alamat mint"),
+            ("6", "Dashboard web", "buka di Chrome"),
             ("0", "Keluar", ""),
         ]
         for nomor, judul, ket in pilihan:
@@ -1008,6 +1144,10 @@ def menu():
             jalankan_scan(watch=60, alert=True)
         elif jawab == "4":
             tangkap(evaluasi)
+            continue
+        elif jawab == "6":
+            print("\033[2J\033[H", end="")
+            buka_dashboard()
             continue
         elif jawab == "5":
             mint = input(w("  Alamat mint: ", C_KUNING)).strip()
@@ -1041,6 +1181,8 @@ def main():
                     help="lewati cek RugCheck (lebih cepat)")
     ap.add_argument("--alert", action="store_true",
                     help="notifikasi Termux kalau ada skor >= 75 baru")
+    ap.add_argument("--web", action="store_true",
+                    help="dashboard web, buka di Chrome")
     ap.add_argument("--no-color", action="store_true",
                     help="matikan warna (buat simpan output ke file)")
     ap.add_argument("perintah", nargs="?", help="isi 'cek' buat cek 1 token")
@@ -1050,6 +1192,8 @@ def main():
     global PAKAI_WARNA
     PAKAI_WARNA = not args.no_color and sys.stdout.isatty()
 
+    if args.web:
+        return buka_dashboard(top=args.top, min_liq=args.min_liq)
     if args.perintah == "cek":
         if not args.mint:
             print("Pakai: python solscan.py cek <alamat_mint>")
