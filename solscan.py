@@ -199,7 +199,7 @@ def nilai_token(pair, info, sekarang_ms):
     if liq is None:
         bendera.append("LIKUIDITAS TIDAK TERBACA")
     elif liq >= 100_000:
-        skor += 20; alasan.append("likuiditas dalam")
+        skor += 20; alasan.append("liq dalam")
     elif liq >= 50_000:
         skor += 16
     elif liq >= 20_000:
@@ -240,12 +240,12 @@ def nilai_token(pair, info, sekarang_ms):
         else:
             bendera.append("JUAL DOMINAN")
     elif total_tx > 0:
-        skor += 3; bendera.append("transaksi masih sedikit")
+        skor += 3; bendera.append("transaksi sedikit")
 
     # Momentum sehat (15): naik tapi belum meledak = masih ada ruang.
     # Sudah pump ratusan persen sejam = kemungkinan besar lo exit liquidity.
     if chg1 > 300:
-        skor += 2; bendera.append(f"SUDAH PUMP {chg1:.0f}%/1j - telat?")
+        skor += 2; bendera.append(f"SUDAH PUMP {chg1:.0f}%/1j")
     elif chg1 > 100:
         skor += 7; bendera.append(f"sudah naik {chg1:.0f}%/1j")
     elif chg1 >= 20:
@@ -264,11 +264,11 @@ def nilai_token(pair, info, sekarang_ms):
     # bukan permintaan organik
     if total_tx >= 100 and buys1 / max(total_tx, 1) >= 0.97:
         skor -= 8
-        bendera.append("rasio beli tidak wajar, curiga wash/bot")
+        bendera.append("wash/bot?")
     # Volume berkali-kali likuiditas dalam sejam = churn, bukan akumulasi
     if liq and vol1 / liq > 20:
         skor -= 5
-        bendera.append(f"volume {vol1/liq:.0f}x likuiditas, churn tinggi")
+        bendera.append(f"volume {vol1/liq:.0f}x liq")
 
     # Keselarasan momentum: 5m, 1j, 6j searah naik = tren nyata,
     # bukan satu candle hijau. Berlawanan arah = rawan pembalikan.
@@ -284,17 +284,17 @@ def nilai_token(pair, info, sekarang_ms):
         if akselerasi >= 2:
             skor += 5; alasan.append(f"volume mengakselerasi {akselerasi:.1f}x")
         elif akselerasi <= 0.3:
-            skor -= 5; bendera.append("volume 5m anjlok, minat mereda")
+            skor -= 5; bendera.append("volume 5m anjlok")
 
     # Umur (10): titik manis 1 jam - 3 hari
     if umur_jam is None:
         skor += 3
     elif umur_jam < 0.17:
-        skor += 2; bendera.append("baru <10 menit, sangat liar")
+        skor += 2; bendera.append("umur <10m")
     elif umur_jam < 1:
         skor += 6
     elif umur_jam <= 72:
-        skor += 10; alasan.append("umur titik manis")
+        skor += 10; alasan.append("umur 1-72j")
     elif umur_jam <= 24 * 14:
         skor += 6
     else:
@@ -304,7 +304,7 @@ def nilai_token(pair, info, sekarang_ms):
     if liq and mcap > 0:
         rasio_lm = liq / mcap
         if rasio_lm >= 0.15:
-            skor += 10; alasan.append("liq/mcap sehat")
+            skor += 10; alasan.append("liq/mcap ok")
         elif rasio_lm >= 0.08:
             skor += 7
         elif rasio_lm >= 0.04:
@@ -315,9 +315,9 @@ def nilai_token(pair, info, sekarang_ms):
     # Sinyal sosial / promosi (10)
     sumber = info.get("sumber", set())
     if "profile" in sumber:
-        skor += 4; alasan.append("ada profile/sosial")
+        skor += 4; alasan.append("profile/sosial")
     if "boost" in sumber:
-        skor += 3; alasan.append("lagi di-boost")
+        skor += 3; alasan.append("boost")
     if "trending" in sumber:
         skor += 3; alasan.append("trending GeckoTerminal")
 
@@ -619,7 +619,7 @@ def kaki_tampilan():
 def tampilkan(hasil, top):
     kepala_tampilan(len(hasil))
     if not hasil:
-        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
+        print(w("Kosong.",
                 C_KUNING))
         return
     for i, t in enumerate(hasil[:top], 1):
@@ -632,7 +632,7 @@ def tampilkan_satu_satu(hasil, top, pakai_rugcheck=True):
     tidak nunggu semuanya beres dulu."""
     kepala_tampilan(len(hasil))
     if not hasil:
-        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
+        print(w("Kosong.",
                 C_KUNING))
         return
     tampil = hasil[:top]
@@ -718,8 +718,7 @@ def catat_prediksi(hasil, skor_min=60):
 def evaluasi():
     """Ukur akurasi nyata: bandingkan harga saat dicatat vs sekarang."""
     if not os.path.exists(BERKAS_PREDIKSI):
-        print("Belum ada prediksi.csv. Jalanin scan dulu, "
-              "prediksi otomatis dicatat.")
+        print("prediksi.csv belum ada.")
         return
     with open(BERKAS_PREDIKSI, encoding="utf-8") as f:
         baris = list(csv.DictReader(f))
@@ -758,8 +757,6 @@ def evaluasi():
         print(f"naik >= {ambang:3d}% : {kena}/{n} = {kena/n:.0%}")
     print(f"median perubahan: {median:+.1f}% | "
           f"terbaik {max(perubahan):+.1f}% | terburuk {min(perubahan):+.1f}%")
-    print("Catatan: prediksi berumur < 6 jam belum final, "
-          "evaluasi lagi besok buat angka yang lebih adil.")
 
 
 HURUF_BESAR = {
@@ -822,7 +819,7 @@ def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
         try:
             time.sleep(watch)
         except KeyboardInterrupt:
-            print("\nBerhenti.")
+            pass
             return 0
 
 
@@ -846,10 +843,10 @@ def menu():
         try:
             jawab = input(w("  Pilih menu: ", C_KUNING)).strip()
         except (EOFError, KeyboardInterrupt):
-            print("\nKeluar.")
+            pass
             return 0
         if jawab == "0":
-            print(w("Sampai jumpa, MADINZGOD.", C_HIJAU))
+            pass
             return 0
         elif jawab == "1":
             jalankan_scan()
@@ -864,11 +861,11 @@ def menu():
             if mint:
                 cek_satu(mint)
         else:
-            print(w("Pilihan tidak dikenal, ketik angka 0-5.", C_MERAH))
+            print(w("0-5", C_MERAH))
             time.sleep(1)
             continue
         try:
-            input(w("\n  Tekan Enter buat balik ke menu...", "2"))
+            input(w("\nEnter: menu ", C_ABU))
         except (EOFError, KeyboardInterrupt):
             return 0
 
@@ -921,4 +918,4 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except KeyboardInterrupt:
-        print("\nBerhenti.")
+        pass
