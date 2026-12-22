@@ -464,6 +464,8 @@ def terapkan_rugcheck(t):
     t["rug"] = r["skor"]
     t["rug_risiko"] = r["risiko"]
     t["lp_kunci"] = r["lp_kunci"]
+    t["mint_auth"] = r["mint_auth"]
+    t["freeze_auth"] = r["freeze_auth"]
     if r.get("rugged"):
         t["skor"] = 0.0
         t["bendera"].append("SUDAH RUG menurut RugCheck")
@@ -613,70 +615,107 @@ def kepala_tampilan(jumlah):
     sys.stdout.flush()
 
 
+# Palet Premium Crypto Intelligence Terminal (truecolor)
+BG = "48;2;16;27;36"          # #101B24 card
+BG2 = "48;2;23;37;48"         # #172530 secondary
+TEKS = "38;2;241;245;249"     # #F1F5F9
+SEKUNDER = "38;2;148;163;184"  # #94A3B8
+POSITIF = "38;2;32;232;121"   # #20E879
+NEGATIF = "38;2;255;83;100"   # #FF5364
+WASPADA = "38;2;255;194;71"   # #FFC247
+AKSEN = "38;2;54;185;255"     # #36B9FF
+BORDER = "38;2;38;55;70"      # #263746
+
+
 def tampilkan_token(i, t):
     lebar = lebar_layar()
-    g = grade(t["skor"])
-    aksen = {"A": "38;5;46", "B": "38;5;46",
-             "C": "38;5;39", "D": "38;5;196"}[g]
-    bg = "48;5;234"
+    dalam = lebar - 4
 
     def baris(isi=""):
-        teks = w("█ ", aksen + ";" + bg) + isi
+        teks = w("│ ", BORDER + ";" + BG) + isi
         sisa = max(0, lebar - len_terlihat(teks))
-        print(teks + w(" " * sisa, bg))
+        print(teks + w(" " * sisa, BG))
 
     def lab(teks):
-        return w(teks + " ", "38;5;250;" + bg)
+        return w(teks + " ", SEKUNDER + ";" + BG)
 
     def val(teks):
-        return w(str(teks), "1;38;5;255;" + bg)
+        return w(str(teks), "1;" + TEKS + ";" + BG)
 
     def persen(x):
-        kode = "38;5;46" if x > 0 else "38;5;196" if x < 0 else "38;5;255"
-        return w(f"{x:+.1f}%", kode + ";" + bg)
+        if x > 0:
+            return w(f"▲ +{x:.1f}%", POSITIF + ";" + BG)
+        if x < 0:
+            return w(f"▼ {x:.1f}%", NEGATIF + ";" + BG)
+        return w("■ 0.0%", SEKUNDER + ";" + BG)
 
+    def dua(kiri, kanan):
+        baris(kiri + " " * max(1, 26 - len_terlihat(kiri)) + kanan)
+
+    g = grade(t["skor"])
+    judul = (w(f"#{i} ", AKSEN + ";" + BG)
+             + w(t["simbol"][:16].upper(), "1;" + TEKS + ";" + BG))
+    badge = w(f" {g}{t['skor']:.0f} · {peluang(t).replace(' relatif', '')} ",
+              "1;" + TEKS + ";" + BG2)
     print()
-    dex = w(f" ↗ {t['dex'].capitalize()} ", "38;5;46;48;5;22")
-    kiri = (w(f"{i:<3d}", "1;38;5;255;" + bg)
-            + w(t["simbol"][:18].upper(), "1;38;5;255;" + bg))
-    baris(kiri + " " * max(1, lebar - len_terlihat(kiri)
-                           - len_terlihat(dex) - 2) + dex)
+    print(w("╭─ ", BORDER) + judul
+          + " " * max(1, lebar - len_terlihat(judul)
+                      - len_terlihat(badge) - 3) + badge)
     if t["harga"] > 0:
         target = "$" + format(t["harga"] * 1.7, ".8g")
-        baris(w(f" {g}{t['skor']:.0f} ", "1;38;5;255;48;5;238")
-              + " " + val(f"${t['harga']:.8g}") + " "
-              + w(" +70% ", "1;38;5;255;48;5;34") + " "
-              + w(target, "38;5;46;" + bg))
-    baris(lab("Liq") + val(fmt_usd(t["liq"]))
-          + w(" | ", "38;5;240;" + bg)
-          + lab("Vol") + val(fmt_usd(t["vol1"]))
-          + w(" | ", "38;5;240;" + bg)
-          + lab("Mcap") + val(fmt_usd(t["mcap"])))
-    baris(lab("5m") + persen(t["chg5"])
-          + w(" | ", "38;5;240;" + bg)
-          + lab("1j") + persen(t["chg1"])
-          + w(" | ", "38;5;240;" + bg)
+        baris(val(f"${t['harga']:.8g}") + "  " + persen(t["chg1"])
+              + w(" 1j", SEKUNDER + ";" + BG))
+        baris(lab("Target +70%") + w(target, POSITIF + ";" + BG)
+              + w(f"   {t['dex']}", SEKUNDER + ";" + BG))
+    baris()
+    dua(lab("Liquidity") + val(fmt_usd(t["liq"])),
+        lab("Volume") + val(fmt_usd(t["vol1"])))
+    dua(lab("Market Cap") + val(fmt_usd(t["mcap"])),
+        lab("Age") + val(fmt_umur(t["umur_jam"])))
+    total = t["buys1"] + t["sells1"]
+    rasio = f"{t['buys1'] / total:.0%}" if total else "?"
+    dua(lab("Buy/Sell") + val(f"{t['buys1']}/{t['sells1']}"),
+        lab("Buy Ratio") + val(rasio))
+    baris(lab("5m") + persen(t["chg5"]) + "   "
+          + lab("1j") + persen(t["chg1"]) + "   "
           + lab("6j") + persen(t["chg6"]))
-    rug_teks = f" Rug {t['rug']} " if t["rug"] is not None else " Rug ? "
-    baris(lab("Umur") + val(fmt_umur(t["umur_jam"]))
-          + w(" | ", "38;5;240;" + bg)
-          + lab("Beli") + val(t["buys1"])
-          + w(" / ", "38;5;240;" + bg) + val(t["sells1"])
-          + "  " + w(rug_teks, "1;38;5;220;48;5;58"))
-    baris(lab("Peluang")
-          + w(peluang(t).replace(" relatif", ""),
-              "1;38;5;46;" + bg))
+    baris()
+    # Keamanan dipisah dari performa harga
+    rug = t["rug"]
+    if rug is not None and rug <= 25:
+        status = w("✓ VERIFIED", "1;" + POSITIF + ";" + BG)
+    elif rug is not None and rug >= 70:
+        status = w("⚠ RISK", "1;" + NEGATIF + ";" + BG)
+    else:
+        status = w("⚠ CHECK", "1;" + WASPADA + ";" + BG)
+    aman = [status, w(f"Rug {rug if rug is not None else '?'}",
+                      SEKUNDER + ";" + BG)]
+    if t.get("mint_auth") is False:
+        aman.append(w("Mint ✓", SEKUNDER + ";" + BG))
+    elif t.get("mint_auth"):
+        aman.append(w("Mint ⚠", NEGATIF + ";" + BG))
+    if t.get("freeze_auth") is False:
+        aman.append(w("Freeze ✓", SEKUNDER + ";" + BG))
+    elif t.get("freeze_auth"):
+        aman.append(w("Freeze ⚠", NEGATIF + ";" + BG))
+    if t.get("lp_kunci") is not None:
+        aman.append(w(f"LP {t['lp_kunci']:.0f}%",
+                      SEKUNDER + ";" + BG))
+    baris(w(" · ", BORDER + ";" + BG).join(aman))
     if t["alasan"]:
         for n, potong in enumerate(textwrap.wrap(
-                " · ".join(t["alasan"]), width=lebar - 6)):
-            baris(w(("● " if n == 0 else "  ") + potong,
-                    "38;5;46;" + bg))
+                " · ".join(t["alasan"]), width=dalam - 2)):
+            baris(w(("✓ " if n == 0 else "  ") + potong,
+                    POSITIF + ";" + BG))
     if t["bendera"]:
         for n, potong in enumerate(textwrap.wrap(
-                " · ".join(t["bendera"]), width=lebar - 6)):
-            baris(w(("● " if n == 0 else "  ") + potong,
-                    "38;5;196;" + bg))
-    baris(w(t["mint"], "38;5;250;" + bg))
+                " · ".join(t["bendera"]), width=dalam - 2)):
+            baris(w(("⚠ " if n == 0 else "  ") + potong,
+                    WASPADA + ";" + BG))
+    for risiko in t["rug_risiko"][:3]:
+        baris(w("⚠ " + risiko, WASPADA + ";" + BG))
+    baris(w(t["mint"], SEKUNDER + ";" + BG))
+    print(w("╰" + "─" * (lebar - 1), BORDER))
     sys.stdout.flush()
 
 
