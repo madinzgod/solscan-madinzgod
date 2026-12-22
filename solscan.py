@@ -897,6 +897,42 @@ def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
             return 0
 
 
+def layar_baru(teks):
+    """Tampilkan hasil di layar penuh terpisah dari menu.
+    Enter = halaman berikut, q = balik menu."""
+    baris = teks.splitlines()
+    tinggi = max(10, shutil.get_terminal_size().lines - 2)
+    halaman = [baris[i:i + tinggi]
+               for i in range(0, len(baris), tinggi)] or [[]]
+    for n, isi in enumerate(halaman):
+        print("\033[2J\033[H", end="")
+        print("\n".join(isi))
+        if n < len(halaman) - 1:
+            try:
+                jawab = input(w(f"\n[{n + 1}/{len(halaman)}] "
+                                f"Enter: lanjut  q: menu ", C_KUNING))
+            except (EOFError, KeyboardInterrupt):
+                return
+            if jawab.strip().lower() == "q":
+                return
+        else:
+            try:
+                input(w("\nEnter: menu ", C_KUNING))
+            except (EOFError, KeyboardInterrupt):
+                return
+
+
+def tangkap(fungsi, *args, **kwargs):
+    """Jalankan fungsi, tangkap outputnya, tampilkan layar baru."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        fungsi(*args, **kwargs)
+    layar_baru(buf.getvalue())
+
+
+
 def menu():
     while True:
         banner()
@@ -923,17 +959,22 @@ def menu():
             pass
             return 0
         elif jawab == "1":
-            jalankan_scan()
+            tangkap(jalankan_scan)
+            continue
         elif jawab == "2":
-            jalankan_scan(baru=True)
+            tangkap(jalankan_scan, baru=True)
+            continue
         elif jawab == "3":
+            print("\033[2J\033[H", end="")
             jalankan_scan(watch=60, alert=True)
         elif jawab == "4":
-            evaluasi()
+            tangkap(evaluasi)
+            continue
         elif jawab == "5":
             mint = input(w("  Alamat mint: ", C_KUNING)).strip()
             if mint:
-                cek_satu(mint)
+                tangkap(cek_satu, mint)
+            continue
         else:
             print(w("0-5", C_MERAH))
             time.sleep(1)
