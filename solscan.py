@@ -502,8 +502,8 @@ C_MERAH = "38;5;167"
 C_KUNING = "38;5;179"
 C_CYAN = "38;5;73"
 C_BIRU = "38;5;68"
-C_ABU = "38;5;245"
-C_PUTIH = "38;5;252"
+C_ABU = "38;5;255"  # putih, bukan abu
+C_PUTIH = "1;38;5;255"
 
 
 def lebar_layar():
