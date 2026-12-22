@@ -9,8 +9,8 @@ Sumber data: DexScreener, GeckoTerminal, RugCheck.
 
 ```bash
 pkg install git python -y
-git clone https://github.com/madinzgod/solscan-madinggod.git
-cd solscan-madinggod
+git clone https://github.com/madinzgod/solscan-madinzgod.git
+cd solscan-madinzgod
 python solscan.py
 ```
 
