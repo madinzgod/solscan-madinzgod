@@ -615,56 +615,68 @@ def kepala_tampilan(jumlah):
 
 def tampilkan_token(i, t):
     lebar = lebar_layar()
-    dalam = lebar - 4
+    g = grade(t["skor"])
+    aksen = {"A": "38;5;46", "B": "38;5;46",
+             "C": "38;5;39", "D": "38;5;196"}[g]
+    bg = "48;5;234"
 
     def baris(isi=""):
-        print(w("│ ", C_CYAN) + isi)
-
-    def dua(kiri, kanan):
-        baris(kiri + " " * max(1, 24 - len_terlihat(kiri)) + kanan)
+        teks = w("█ ", aksen + ";" + bg) + isi
+        sisa = max(0, lebar - len_terlihat(teks))
+        print(teks + w(" " * sisa, bg))
 
     def lab(teks):
-        return w(teks + " ", C_CYAN)
+        return w(teks + " ", "38;5;250;" + bg)
 
     def val(teks):
-        return w(str(teks), C_PUTIH)
+        return w(str(teks), "1;38;5;255;" + bg)
 
-    judul = f"{i} · {grade(t['skor'])}{t['skor']:.0f} {t['simbol'][:18].upper()}"
-    sisa = max(0, lebar - len(judul) - 4)
+    def persen(x):
+        kode = "38;5;46" if x > 0 else "38;5;196" if x < 0 else "38;5;255"
+        return w(f"{x:+.1f}%", kode + ";" + bg)
+
     print()
-    print(w("╭─ ", C_CYAN) + w(judul, C_PUTIH)
-          + w(" " + "─" * sisa, C_CYAN))
+    dex = w(f" ↗ {t['dex'].capitalize()} ", "38;5;46;48;5;22")
+    kiri = (w(f"{i:<3d}", "1;38;5;255;" + bg)
+            + w(t["simbol"][:18].upper(), "1;38;5;255;" + bg))
+    baris(kiri + " " * max(1, lebar - len_terlihat(kiri)
+                           - len_terlihat(dex) - 2) + dex)
     if t["harga"] > 0:
         target = "$" + format(t["harga"] * 1.7, ".8g")
-        baris(val(f"${t['harga']:.8g}") + w("  → +70% ", C_CYAN)
-              + w(target, C_HIJAU)
-              + w(f"   {t['dex']}", C_CYAN))
-    dua(lab("liq") + val(fmt_usd(t["liq"])),
-        lab("vol1j") + val(fmt_usd(t["vol1"])))
-    dua(lab("mcap") + val(fmt_usd(t["mcap"])),
-        lab("umur") + val(fmt_umur(t["umur_jam"])))
-    baris(lab("5m") + w_persen(t["chg5"]) + "   "
-          + lab("1j") + w_persen(t["chg1"]) + "   "
-          + lab("6j") + w_persen(t["chg6"]))
-    dua(lab("beli") + w(t["buys1"], C_HIJAU)
-        + w(" / ", C_CYAN) + w(t["sells1"], C_MERAH),
-        lab("rug") + (w(t["rug"],
-                        C_HIJAU if t["rug"] <= 25 else
-                        C_KUNING if t["rug"] < 70 else C_MERAH)
-                      if t["rug"] is not None else val("?")))
-    baris(lab("peluang") + w_peluang(t).replace(" relatif", ""))
+        baris(w(f" {g}{t['skor']:.0f} ", "1;38;5;255;48;5;238")
+              + " " + val(f"${t['harga']:.8g}") + " "
+              + w(" +70% ", "1;38;5;255;48;5;34") + " "
+              + w(target, "38;5;46;" + bg))
+    baris(lab("Liq") + val(fmt_usd(t["liq"]))
+          + w(" | ", "38;5;240;" + bg)
+          + lab("Vol") + val(fmt_usd(t["vol1"]))
+          + w(" | ", "38;5;240;" + bg)
+          + lab("Mcap") + val(fmt_usd(t["mcap"])))
+    baris(lab("5m") + persen(t["chg5"])
+          + w(" | ", "38;5;240;" + bg)
+          + lab("1j") + persen(t["chg1"])
+          + w(" | ", "38;5;240;" + bg)
+          + lab("6j") + persen(t["chg6"]))
+    rug_teks = f" Rug {t['rug']} " if t["rug"] is not None else " Rug ? "
+    baris(lab("Umur") + val(fmt_umur(t["umur_jam"]))
+          + w(" | ", "38;5;240;" + bg)
+          + lab("Beli") + val(t["buys1"])
+          + w(" / ", "38;5;240;" + bg) + val(t["sells1"])
+          + "  " + w(rug_teks, "1;38;5;220;48;5;58"))
+    baris(lab("Peluang")
+          + w(peluang(t).replace(" relatif", ""),
+              "1;38;5;46;" + bg))
     if t["alasan"]:
         for n, potong in enumerate(textwrap.wrap(
-                " · ".join(t["alasan"]), width=dalam - 2)):
-            baris(w(("• " if n == 0 else "  ") + potong, C_HIJAU))
+                " · ".join(t["alasan"]), width=lebar - 6)):
+            baris(w(("● " if n == 0 else "  ") + potong,
+                    "38;5;46;" + bg))
     if t["bendera"]:
         for n, potong in enumerate(textwrap.wrap(
-                " · ".join(t["bendera"]), width=dalam - 2)):
-            baris(w(("! " if n == 0 else "  ") + potong, C_MERAH))
-    for risiko in t["rug_risiko"][:4]:
-        baris(w("! " + risiko, C_KUNING))
-    baris(val(t["mint"]))
-    print(w("╰" + "─" * (lebar - 1), C_CYAN))
+                " · ".join(t["bendera"]), width=lebar - 6)):
+            baris(w(("● " if n == 0 else "  ") + potong,
+                    "38;5;196;" + bg))
+    baris(w(t["mint"], "38;5;250;" + bg))
     sys.stdout.flush()
 
 
