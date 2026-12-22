@@ -553,55 +553,63 @@ def kepala_tampilan(jumlah):
 
 def tampilkan_token(i, t):
     lebar = lebar_layar()
+    dalam = lebar - 4  # ruang di dalam kartu
 
-    def sel(label, nilai, kode=C_PUTIH):
-        nilai = str(nilai)
-        return (w(f"{label:<8s}", C_ABU) + w(nilai, kode)
-                + " " * max(1, 13 - len(nilai)))
+    def pasangan(kiri, kanan=""):
+        # dua kolom sejajar, masing-masing lebar tetap
+        print(w("│ ", C_ABU) + kiri
+              + " " * max(1, 25 - len_terlihat(kiri)) + kanan)
 
-    def sel_persen(label, x):
-        nilai = f"{x:+.1f}%"
-        return (w(f"{label:<8s}", C_ABU) + w_persen(x)
-                + " " * max(1, 13 - len(nilai)))
-
-    rug = (w(f"rug:{t['rug']}",
-             C_HIJAU if t["rug"] <= 25 else
-             C_KUNING if t["rug"] < 70 else C_MERAH)
-           if t["rug"] is not None else w("rug:?", C_ABU))
     print()
-    print(f"{w(f'{i:>2}.', C_ABU)} {w_grade(t['skor'])} "
-          f"{w(t['simbol'][:16], C_PUTIH)} "
-          f"{w('@' + t['dex'], C_CYAN)} {rug}")
-    if t["nama"] and t["nama"].lower() != t["simbol"].lower():
-        print(w(f"    {t['nama'][:lebar - 4]}", C_ABU))
-    print("    " + sel("liq", fmt_usd(t["liq"]))
-          + sel("vol1j", fmt_usd(t["vol1"])))
-    print("    " + sel("mcap", fmt_usd(t["mcap"]))
-          + sel("umur", fmt_umur(t["umur_jam"])))
-    print("    " + sel_persen("5m", t["chg5"])
-          + sel_persen("1j", t["chg1"]))
-    print("    " + sel_persen("6j", t["chg6"])
-          + w(f"{'beli':<8s}", C_ABU)
-          + w(t["buys1"], C_HIJAU) + w("/", C_ABU)
-          + w(t["sells1"], C_MERAH))
-    print("    " + w(f"{'peluang':<8s}", C_ABU) + w_peluang(t))
+    print(w("┌─ ", C_ABU) + w(f"{i}.", C_ABU) + " "
+          + w_grade(t["skor"]) + " "
+          + w(t["simbol"][:16], C_PUTIH) + " "
+          + w("@" + t["dex"], C_CYAN) + " "
+          + (w(f"rug:{t['rug']}",
+               C_HIJAU if t["rug"] <= 25 else
+               C_KUNING if t["rug"] < 70 else C_MERAH)
+             if t["rug"] is not None else w("rug:?", C_ABU)))
+    pasangan(w("liq ", C_ABU) + w(fmt_usd(t["liq"]), C_PUTIH),
+             w("vol1j ", C_ABU) + w(fmt_usd(t["vol1"]), C_PUTIH))
+    pasangan(w("mcap ", C_ABU) + w(fmt_usd(t["mcap"]), C_PUTIH),
+             w("umur ", C_ABU) + w(fmt_umur(t["umur_jam"]), C_PUTIH))
+    print(w("│ ", C_ABU)
+          + w("5m ", C_ABU) + w_persen(t["chg5"]) + "  "
+          + w("1j ", C_ABU) + w_persen(t["chg1"]) + "  "
+          + w("6j ", C_ABU) + w_persen(t["chg6"]))
+    pasangan(w("beli/jual ", C_ABU) + w(t["buys1"], C_HIJAU)
+             + w("/", C_ABU) + w(t["sells1"], C_MERAH),
+             w("peluang ", C_ABU) + w_peluang(t))
     if t["harga"] > 0:
         target = "$" + format(t["harga"] * 1.7, ".8g")
-        print("    " + w(f"{'harga':<8s}", C_ABU)
+        print(w("│ ", C_ABU) + w("harga ", C_ABU)
               + w(f"${t['harga']:.8g}", C_PUTIH)
-              + w("  -> +70% ", C_ABU) + w(target, C_HIJAU))
+              + w(" -> +70% ", C_ABU) + w(target, C_HIJAU))
     if t["alasan"]:
-        baris_bungkus("    + ", ", ".join(t["alasan"]), C_HIJAU)
+        for n, baris in enumerate(textwrap.wrap(
+                ", ".join(t["alasan"]), width=dalam - 2)):
+            awalan = "+ " if n == 0 else "  "
+            print(w("│ ", C_ABU) + w(awalan + baris, C_HIJAU))
     if t["bendera"]:
-        baris_bungkus("    ! ", ", ".join(t["bendera"]), C_MERAH)
+        for n, baris in enumerate(textwrap.wrap(
+                ", ".join(t["bendera"]), width=dalam - 2)):
+            awalan = "! " if n == 0 else "  "
+            print(w("│ ", C_ABU) + w(awalan + baris, C_MERAH))
     if t["rug_risiko"]:
-        baris_bungkus("    ! ", "RugCheck: "
-                      + ", ".join(t["rug_risiko"][:4]), C_KUNING)
-    print(w(f"    {t['mint']}", C_ABU))
-    if t["url"]:
-        print(w(f"    {t['url']}", C_BIRU))
-    print(w("    " + "·" * (lebar - 4), C_ABU))
+        for n, baris in enumerate(textwrap.wrap(
+                "RugCheck: " + ", ".join(t["rug_risiko"][:4]),
+                width=dalam - 2)):
+            awalan = "! " if n == 0 else "  "
+            print(w("│ ", C_ABU) + w(awalan + baris, C_KUNING))
+    print(w("│ ", C_ABU) + w(t["mint"], C_ABU))
+    print(w("└" + "─" * (lebar - 1), C_ABU))
     sys.stdout.flush()
+
+
+def len_terlihat(teks):
+    """Panjang teks tanpa kode warna ANSI."""
+    import re
+    return len(re.sub(r"\033\[[0-9;]*m", "", str(teks)))
 
 
 def kaki_tampilan():
