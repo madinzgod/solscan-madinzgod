@@ -736,7 +736,6 @@ def banner():
         print(w(teks.center(lebar), warna_baris[baris]))
     print()
     print(w("SOLANA MEME COIN SCANNER".center(lebar), C_PUTIH))
-    print(w("saring peluang - bukan sinyal beli  v2.1".center(lebar), C_ABU))
     print(w("═" * min(lebar, 60), C_CYAN))
 
 
