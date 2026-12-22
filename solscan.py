@@ -82,7 +82,7 @@ def kumpulkan_kandidat():
     """Return dict mint -> {'sumber': set, 'reserve': float|None, 'boost': float}"""
     kandidat = {}
 
-    def tambah(mint, sumber, reserve=None, boost=0.0):
+    def tambah(mint, sumber, reserve=None, boost=0.0, tx_unik=None):
         if not mint or mint in ABAIKAN or len(mint) < 32:
             return
         k = kandidat.setdefault(
@@ -91,6 +91,8 @@ def kumpulkan_kandidat():
         if reserve:
             k["reserve"] = max(k["reserve"] or 0.0, reserve)
         k["boost"] = max(k["boost"], boost)
+        if tx_unik:
+            k["tx_unik"] = tx_unik
 
     # Semua sumber diambil BARENGAN, bukan antri satu-satu
     url_sumber = {
@@ -120,7 +122,12 @@ def kumpulkan_kandidat():
             mint = base_id.split("_", 1)[1] if "_" in base_id else ""
             reserve = fnum(pool.get("attributes", {}).get("reserve_in_usd"),
                            None)
-            tambah(mint, nama, reserve=reserve)
+            txg = (pool.get("attributes", {}).get("transactions")
+                   or {}).get("h1") or {}
+            tambah(mint, nama, reserve=reserve, tx_unik={
+                "buyers": fnum(txg.get("buyers")),
+                "sellers": fnum(txg.get("sellers")),
+            } if txg else None)
 
     return kandidat
 
@@ -312,6 +319,60 @@ def nilai_token(pair, info, sekarang_ms):
         else:
             skor += 1; bendera.append("mcap jauh di atas likuiditas")
 
+    # Pembeli unik (GeckoTerminal): banyak wallet beda yang beli =
+    # permintaan organik. Beli banyak tapi wallet sedikit = bot/satu whale.
+    tx_unik = info.get("tx_unik") or {}
+    buyers_u = tx_unik.get("buyers", 0)
+    sellers_u = tx_unik.get("sellers", 0)
+    if buyers_u + sellers_u >= 20:
+        rasio_u = buyers_u / (buyers_u + sellers_u)
+        if rasio_u >= 0.6 and buyers_u >= 100:
+            skor += 6; alasan.append(f"{int(buyers_u)} pembeli unik/1j")
+        elif rasio_u >= 0.55:
+            skor += 3
+        elif rasio_u < 0.4:
+            skor -= 5; bendera.append("penjual unik dominan")
+    if buys1 >= 200 and buyers_u and buys1 / buyers_u > 8:
+        skor -= 6; bendera.append("beli berulang wallet sama")
+
+    # Ukuran transaksi rata-rata: receh = wash, besar = uang beneran
+    if total_tx >= 50 and vol1 > 0:
+        rata_tx = vol1 / total_tx
+        if rata_tx < 5:
+            skor -= 6; bendera.append(f"rata tx ${rata_tx:.0f}, wash?")
+        elif rata_tx >= 50:
+            skor += 4; alasan.append(f"rata tx ${rata_tx:.0f}")
+
+    # Tekanan beli 5 menit vs 1 jam: memburuk = momentum mau mati
+    buys5 = fnum((tx.get("m5") or {}).get("buys"))
+    sells5 = fnum((tx.get("m5") or {}).get("sells"))
+    if buys5 + sells5 >= 20 and total_tx >= 30:
+        rasio5 = buys5 / (buys5 + sells5)
+        rasio1 = buys1 / total_tx
+        if rasio5 >= rasio1 + 0.15:
+            skor += 4; alasan.append("tekanan beli 5m menguat")
+        elif rasio5 <= rasio1 - 0.2:
+            skor -= 5; bendera.append("tekanan beli 5m melemah")
+
+    # Sudah naik jauh dalam 6 jam = ruang naik menyempit
+    if chg6 > 500:
+        skor -= 6; bendera.append(f"sudah +{chg6:.0f}%/6j")
+    elif chg6 > 300:
+        skor -= 3; bendera.append(f"sudah +{chg6:.0f}%/6j")
+
+    # FDV jauh di atas mcap = supply terkunci siap jadi tekanan jual
+    fdv = fnum(pair.get("fdv"))
+    if fdv and mcap and fdv / mcap > 3:
+        skor -= 4; bendera.append(f"FDV {fdv/mcap:.1f}x mcap")
+
+    # Sosial lengkap: X + Telegram + website
+    info_pair = pair.get("info") or {}
+    sosial = {x.get("type") for x in info_pair.get("socials") or []}
+    if "twitter" in sosial and "telegram" in sosial:
+        skor += 3; alasan.append("X+Telegram")
+    if info_pair.get("websites"):
+        skor += 2; alasan.append("website")
+
     # Sinyal sosial / promosi (10)
     sumber = info.get("sumber", set())
     if "profile" in sumber:
@@ -392,6 +453,7 @@ def gerbang_a(t):
                 ("DUMP", "RUGCHECK BAHAYA", "wash/bot",
                  "SUDAH PUMP", "MINT AUTHORITY", "FREEZE"))
     if t["skor"] >= 75 and (berat or (t["liq"] or 0) < 20_000
+                            or t["chg1"] < -10 or t["chg5"] < -10
                             or (t["rug"] is not None and t["rug"] > 25)):
         t["skor"] = 74.0
 
