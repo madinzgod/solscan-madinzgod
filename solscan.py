@@ -615,56 +615,56 @@ def kepala_tampilan(jumlah):
 
 def tampilkan_token(i, t):
     lebar = lebar_layar()
-    dalam = lebar - 4  # ruang di dalam kartu
+    dalam = lebar - 4
 
-    def pasangan(kiri, kanan=""):
-        # dua kolom sejajar, masing-masing lebar tetap
-        print(w("│ ", C_ABU) + kiri
-              + " " * max(1, 25 - len_terlihat(kiri)) + kanan)
+    def baris(isi=""):
+        print(w("│ ", C_CYAN) + isi)
 
+    def dua(kiri, kanan):
+        baris(kiri + " " * max(1, 24 - len_terlihat(kiri)) + kanan)
+
+    def lab(teks):
+        return w(teks + " ", C_CYAN)
+
+    def val(teks):
+        return w(str(teks), C_PUTIH)
+
+    judul = f"{i} · {grade(t['skor'])}{t['skor']:.0f} {t['simbol'][:18].upper()}"
+    sisa = max(0, lebar - len(judul) - 4)
     print()
-    print(w("┌─ ", C_ABU) + w(f"{i}.", C_ABU) + " "
-          + w_grade(t["skor"]) + " "
-          + w(t["simbol"][:16], C_PUTIH) + " "
-          + w("@" + t["dex"], C_CYAN) + " "
-          + (w(f"rug:{t['rug']}",
-               C_HIJAU if t["rug"] <= 25 else
-               C_KUNING if t["rug"] < 70 else C_MERAH)
-             if t["rug"] is not None else w("rug:?", C_ABU)))
-    pasangan(w("liq ", C_ABU) + w(fmt_usd(t["liq"]), C_PUTIH),
-             w("vol1j ", C_ABU) + w(fmt_usd(t["vol1"]), C_PUTIH))
-    pasangan(w("mcap ", C_ABU) + w(fmt_usd(t["mcap"]), C_PUTIH),
-             w("umur ", C_ABU) + w(fmt_umur(t["umur_jam"]), C_PUTIH))
-    print(w("│ ", C_ABU)
-          + w("5m ", C_ABU) + w_persen(t["chg5"]) + "  "
-          + w("1j ", C_ABU) + w_persen(t["chg1"]) + "  "
-          + w("6j ", C_ABU) + w_persen(t["chg6"]))
-    pasangan(w("beli/jual ", C_ABU) + w(t["buys1"], C_HIJAU)
-             + w("/", C_ABU) + w(t["sells1"], C_MERAH),
-             w("peluang ", C_ABU) + w_peluang(t))
+    print(w("╭─ ", C_CYAN) + w(judul, C_PUTIH)
+          + w(" " + "─" * sisa, C_CYAN))
     if t["harga"] > 0:
         target = "$" + format(t["harga"] * 1.7, ".8g")
-        print(w("│ ", C_ABU) + w("harga ", C_ABU)
-              + w(f"${t['harga']:.8g}", C_PUTIH)
-              + w(" -> +70% ", C_ABU) + w(target, C_HIJAU))
+        baris(val(f"${t['harga']:.8g}") + w("  → +70% ", C_CYAN)
+              + w(target, C_HIJAU)
+              + w(f"   {t['dex']}", C_CYAN))
+    dua(lab("liq") + val(fmt_usd(t["liq"])),
+        lab("vol1j") + val(fmt_usd(t["vol1"])))
+    dua(lab("mcap") + val(fmt_usd(t["mcap"])),
+        lab("umur") + val(fmt_umur(t["umur_jam"])))
+    baris(lab("5m") + w_persen(t["chg5"]) + "   "
+          + lab("1j") + w_persen(t["chg1"]) + "   "
+          + lab("6j") + w_persen(t["chg6"]))
+    dua(lab("beli") + w(t["buys1"], C_HIJAU)
+        + w(" / ", C_CYAN) + w(t["sells1"], C_MERAH),
+        lab("rug") + (w(t["rug"],
+                        C_HIJAU if t["rug"] <= 25 else
+                        C_KUNING if t["rug"] < 70 else C_MERAH)
+                      if t["rug"] is not None else val("?")))
+    baris(lab("peluang") + w_peluang(t).replace(" relatif", ""))
     if t["alasan"]:
-        for n, baris in enumerate(textwrap.wrap(
-                ", ".join(t["alasan"]), width=dalam - 2)):
-            awalan = "+ " if n == 0 else "  "
-            print(w("│ ", C_ABU) + w(awalan + baris, C_HIJAU))
+        for n, potong in enumerate(textwrap.wrap(
+                " · ".join(t["alasan"]), width=dalam - 2)):
+            baris(w(("• " if n == 0 else "  ") + potong, C_HIJAU))
     if t["bendera"]:
-        for n, baris in enumerate(textwrap.wrap(
-                ", ".join(t["bendera"]), width=dalam - 2)):
-            awalan = "! " if n == 0 else "  "
-            print(w("│ ", C_ABU) + w(awalan + baris, C_MERAH))
-    if t["rug_risiko"]:
-        for n, baris in enumerate(textwrap.wrap(
-                "RugCheck: " + ", ".join(t["rug_risiko"][:4]),
-                width=dalam - 2)):
-            awalan = "! " if n == 0 else "  "
-            print(w("│ ", C_ABU) + w(awalan + baris, C_KUNING))
-    print(w("│ ", C_ABU) + w(t["mint"], C_ABU))
-    print(w("└" + "─" * (lebar - 1), C_ABU))
+        for n, potong in enumerate(textwrap.wrap(
+                " · ".join(t["bendera"]), width=dalam - 2)):
+            baris(w(("! " if n == 0 else "  ") + potong, C_MERAH))
+    for risiko in t["rug_risiko"][:4]:
+        baris(w("! " + risiko, C_KUNING))
+    baris(val(t["mint"]))
+    print(w("╰" + "─" * (lebar - 1), C_CYAN))
     sys.stdout.flush()
 
 
