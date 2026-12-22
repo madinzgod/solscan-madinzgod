@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+solscan.py - Scanner peluang meme coin Solana buat Termux
+=========================================================
+Tanpa API key, tanpa pip install. Cuma Python bawaan (stdlib).
+
+Sumber data gratis:
+  - DexScreener  : token profile terbaru, token boost, data pair
+  - GeckoTerminal: pool baru + pool trending di Solana
+  - RugCheck     : skor risiko (opsional, buat kandidat teratas)
+
+Cara pakai di Termux:
+  pkg install python -y        (sekali saja, kalau belum ada)
+  python solscan.py            scan sekali, tampilkan 15 teratas
+  python solscan.py --watch 60 scan ulang tiap 60 detik
+  python solscan.py --top 25 --min-liq 10000
+  python solscan.py --baru     fokus token umur < 6 jam
+  python solscan.py cek <alamat_mint>   cek satu token
+  python solscan.py evaluasi   ukur akurasi prediksi yang tercatat
+                               (naik >=0/20/50/70 persen berapa %)
+
+PENTING: ini alat saring, BUKAN sinyal beli. Mayoritas meme coin
+baru berakhir rug / ke nol. Skor tinggi = layak DILIHAT lebih
+dalam (holder, mint/freeze authority, komunitas), bukan layak
+langsung dibeli. Uang yang dipakai harus uang yang rela hilang.
+"""
+
+import argparse
+import csv
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+UA = {"User-Agent": "solscan-termux/1.0", "Accept": "application/json"}
+
+# Token besar / stablecoin yang bukan target meme scan
+ABAIKAN = {
+    "So11111111111111111111111111111111111111112",   # SOL wrapped
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",  # USDT
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",  # BONK
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",   # JUP
+    "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",   # mSOL
+    "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",  # JitoSOL
+}
+
+
+def ambil_json(url, timeout=20):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def aman(fn, bawaan):
+    try:
+        return fn()
+    except Exception:
+        return bawaan
+
+
+def fnum(x, bawaan=0.0):
+    try:
+        if x is None:
+            return bawaan
+        return float(x)
+    except (TypeError, ValueError):
+        return bawaan
+
+
+# ---------------------------------------------------------------- kandidat
+def kumpulkan_kandidat():
+    """Return dict mint -> {'sumber': set, 'reserve': float|None, 'boost': float}"""
+    kandidat = {}
+
+    def tambah(mint, sumber, reserve=None, boost=0.0):
+        if not mint or mint in ABAIKAN or len(mint) < 32:
+            return
+        k = kandidat.setdefault(
+            mint, {"sumber": set(), "reserve": None, "boost": 0.0})
+        k["sumber"].add(sumber)
+        if reserve:
+            k["reserve"] = max(k["reserve"] or 0.0, reserve)
+        k["boost"] = max(k["boost"], boost)
+
+    # 1) DexScreener: profile token terbaru (yang pasang info/sosial)
+    for item in aman(lambda: ambil_json(
+            "https://api.dexscreener.com/token-profiles/latest/v1"), []):
+        if item.get("chainId") == "solana":
+            tambah(item.get("tokenAddress"), "profile")
+
+    # 2) DexScreener: token yang lagi di-boost (ada yang bayar promosi)
+    for item in aman(lambda: ambil_json(
+            "https://api.dexscreener.com/token-boosts/latest/v1"), []):
+        if item.get("chainId") == "solana":
+            tambah(item.get("tokenAddress"), "boost",
+                   boost=fnum(item.get("totalAmount")))
+
+    # 3) GeckoTerminal: pool baru + trending
+    for jalur, nama in (("new_pools", "pool-baru"),
+                        ("trending_pools", "trending")):
+        data = aman(lambda j=jalur: ambil_json(
+            f"https://api.geckoterminal.com/api/v2/networks/solana/{j}?page=1"),
+            {})
+        for pool in data.get("data", []):
+            rel = pool.get("relationships", {})
+            base_id = (rel.get("base_token", {}).get("data", {})
+                       .get("id", ""))
+            mint = base_id.split("_", 1)[1] if "_" in base_id else ""
+            reserve = fnum(pool.get("attributes", {}).get("reserve_in_usd"),
+                           None)
+            tambah(mint, nama, reserve=reserve)
+
+    return kandidat
+
+
+def ambil_pairs(mints):
+    """Ambil data pair DexScreener per batch 30 alamat."""
+    pairs = []
+    for i in range(0, len(mints), 30):
+        batch = ",".join(mints[i:i + 30])
+        hasil = aman(lambda b=batch: ambil_json(
+            f"https://api.dexscreener.com/tokens/v1/solana/{b}"), [])
+        if isinstance(hasil, list):
+            pairs.extend(hasil)
+        time.sleep(0.3)  # sopan ke API gratis
+    return pairs
+
+
+def rugcheck(mint):
+    """Laporan RugCheck lengkap: skor risiko 0-100 (kecil = lebih aman),
+    mint/freeze authority, persen LP terkunci, daftar risiko.
+    Return dict; skor None kalau API gagal."""
+    data = aman(lambda: ambil_json(
+        f"https://api.rugcheck.xyz/v1/tokens/{mint}/report",
+        timeout=15), None)
+    if not data:
+        return {"skor": None, "risiko": [], "bahaya": 0,
+                "mint_auth": None, "freeze_auth": None, "lp_kunci": None}
+    risiko = [r.get("name", "?") for r in data.get("risks", [])
+              if r.get("level") in ("danger", "warn")]
+    bahaya = sum(1 for r in data.get("risks", [])
+                 if r.get("level") == "danger")
+    lp_kunci = None
+    for pasar in data.get("markets") or []:
+        pct = (pasar.get("lp") or {}).get("lpLockedPct")
+        if pct is not None:
+            lp_kunci = max(lp_kunci or 0.0, fnum(pct))
+    return {
+        "skor": data.get("score_normalised"),
+        "risiko": risiko,
+        "bahaya": bahaya,
+        "mint_auth": bool(data.get("mintAuthority")),
+        "freeze_auth": bool(data.get("freezeAuthority")),
+        "lp_kunci": lp_kunci,
+        "rugged": bool(data.get("rugged")),
+    }
+
+
+# ---------------------------------------------------------------- penilaian
+def nilai_token(pair, info, sekarang_ms):
+    base = pair.get("baseToken", {})
+    liq = fnum((pair.get("liquidity") or {}).get("usd"), None)
+    if liq is None:
+        liq = info.get("reserve")  # cadangan dari GeckoTerminal
+    vol = pair.get("volume") or {}
+    tx = pair.get("txns") or {}
+    chg = pair.get("priceChange") or {}
+    vol1 = fnum(vol.get("h1"))
+    vol24 = fnum(vol.get("h24"))
+    vol5 = fnum(vol.get("m5"))
+    buys1 = fnum((tx.get("h1") or {}).get("buys"))
+    sells1 = fnum((tx.get("h1") or {}).get("sells"))
+    chg5 = fnum(chg.get("m5"))
+    chg1 = fnum(chg.get("h1"))
+    chg6 = fnum(chg.get("h6"))
+    mcap = fnum(pair.get("marketCap") or pair.get("fdv"))
+    dibuat = pair.get("pairCreatedAt")
+    umur_jam = ((sekarang_ms - dibuat) / 3_600_000) if dibuat else None
+
+    skor = 0.0
+    alasan = []
+    bendera = []
+
+    # Likuiditas (20): makin dalam makin susah di-rug / slippage kecil
+    if liq is None:
+        bendera.append("LIKUIDITAS TIDAK TERBACA")
+    elif liq >= 100_000:
+        skor += 20; alasan.append("likuiditas dalam")
+    elif liq >= 50_000:
+        skor += 16
+    elif liq >= 20_000:
+        skor += 12
+    elif liq >= 10_000:
+        skor += 8
+    elif liq >= 5_000:
+        skor += 5; bendera.append("likuiditas tipis")
+    else:
+        skor += 2; bendera.append("LIKUIDITAS SANGAT TIPIS")
+
+    # Volume 1 jam (20): ada yang benar-benar trading
+    if vol1 >= 500_000:
+        skor += 20; alasan.append("volume 1j sangat tinggi")
+    elif vol1 >= 100_000:
+        skor += 16; alasan.append("volume 1j tinggi")
+    elif vol1 >= 25_000:
+        skor += 12
+    elif vol1 >= 5_000:
+        skor += 8
+    elif vol1 >= 1_000:
+        skor += 4
+    else:
+        bendera.append("volume sepi")
+
+    # Tekanan beli 1 jam (15)
+    total_tx = buys1 + sells1
+    if total_tx >= 30:
+        rasio = buys1 / total_tx
+        if rasio >= 0.65:
+            skor += 15; alasan.append(f"pembeli dominan {rasio:.0%}")
+        elif rasio >= 0.55:
+            skor += 11
+        elif rasio >= 0.45:
+            skor += 7
+        elif rasio >= 0.35:
+            skor += 3; bendera.append("penjual lebih banyak")
+        else:
+            bendera.append("JUAL DOMINAN")
+    elif total_tx > 0:
+        skor += 3; bendera.append("transaksi masih sedikit")
+
+    # Momentum sehat (15): naik tapi belum meledak = masih ada ruang.
+    # Sudah pump ratusan persen sejam = kemungkinan besar lo exit liquidity.
+    if chg1 > 300:
+        skor += 2; bendera.append(f"SUDAH PUMP {chg1:.0f}%/1j - telat?")
+    elif chg1 > 100:
+        skor += 7; bendera.append(f"sudah naik {chg1:.0f}%/1j")
+    elif chg1 >= 20:
+        skor += 15; alasan.append(f"momentum naik {chg1:.0f}%/1j")
+    elif chg1 >= 0:
+        skor += 11
+    elif chg1 >= -20:
+        skor += 6
+    elif chg1 >= -50:
+        skor += 2; bendera.append(f"turun {chg1:.0f}%/1j")
+    else:
+        skor -= 15; bendera.append(f"DUMP {chg1:.0f}%/1j")
+    if chg5 < -25:
+        skor -= 6; bendera.append(f"dump 5 menit {chg5:.0f}%")
+    # Rasio beli nyaris 100% dengan jual hampir nol = pola wash/bot,
+    # bukan permintaan organik
+    if total_tx >= 100 and buys1 / max(total_tx, 1) >= 0.97:
+        skor -= 8
+        bendera.append("rasio beli tidak wajar, curiga wash/bot")
+    # Volume berkali-kali likuiditas dalam sejam = churn, bukan akumulasi
+    if liq and vol1 / liq > 20:
+        skor -= 5
+        bendera.append(f"volume {vol1/liq:.0f}x likuiditas, churn tinggi")
+
+    # Keselarasan momentum: 5m, 1j, 6j searah naik = tren nyata,
+    # bukan satu candle hijau. Berlawanan arah = rawan pembalikan.
+    if chg5 > 0 and chg1 > 0 and chg6 > 0:
+        skor += 5; alasan.append("momentum 5m/1j/6j selaras naik")
+    elif chg5 < -10 and chg1 > 20:
+        skor -= 5; bendera.append("5m berbalik turun setelah naik 1j")
+
+    # Akselerasi volume: volume 5 menit terakhir diannualisasi vs 1 jam.
+    # Naik tajam = minat baru masuk; anjlok = pesta selesai.
+    if vol1 >= 5000 and (umur_jam or 0) > 0.5:
+        akselerasi = (vol5 * 12) / vol1
+        if akselerasi >= 2:
+            skor += 5; alasan.append(f"volume mengakselerasi {akselerasi:.1f}x")
+        elif akselerasi <= 0.3:
+            skor -= 5; bendera.append("volume 5m anjlok, minat mereda")
+
+    # Umur (10): titik manis 1 jam - 3 hari
+    if umur_jam is None:
+        skor += 3
+    elif umur_jam < 0.17:
+        skor += 2; bendera.append("baru <10 menit, sangat liar")
+    elif umur_jam < 1:
+        skor += 6
+    elif umur_jam <= 72:
+        skor += 10; alasan.append("umur titik manis")
+    elif umur_jam <= 24 * 14:
+        skor += 6
+    else:
+        skor += 3
+
+    # Rasio likuiditas vs mcap (10)
+    if liq and mcap > 0:
+        rasio_lm = liq / mcap
+        if rasio_lm >= 0.15:
+            skor += 10; alasan.append("liq/mcap sehat")
+        elif rasio_lm >= 0.08:
+            skor += 7
+        elif rasio_lm >= 0.04:
+            skor += 4
+        else:
+            skor += 1; bendera.append("mcap jauh di atas likuiditas")
+
+    # Sinyal sosial / promosi (10)
+    sumber = info.get("sumber", set())
+    if "profile" in sumber:
+        skor += 4; alasan.append("ada profile/sosial")
+    if "boost" in sumber:
+        skor += 3; alasan.append("lagi di-boost")
+    if "trending" in sumber:
+        skor += 3; alasan.append("trending GeckoTerminal")
+
+    return {
+        "mint": base.get("address", ""),
+        "simbol": base.get("symbol", "?"),
+        "nama": base.get("name", ""),
+        "dex": pair.get("dexId", "?"),
+        "harga": fnum(pair.get("priceUsd")),
+        "liq": liq,
+        "vol1": vol1,
+        "vol24": vol24,
+        "buys1": int(buys1),
+        "sells1": int(sells1),
+        "chg5": chg5, "chg1": chg1, "chg6": chg6,
+        "mcap": mcap,
+        "umur_jam": umur_jam,
+        "skor": max(0.0, min(100.0, skor)),
+        "alasan": alasan,
+        "bendera": bendera,
+        "url": pair.get("url", ""),
+        "rug": None,
+        "rug_risiko": [],
+    }
+
+
+def scan(min_liq=3000, maks_umur_jam=None, pakai_rugcheck=True):
+    kandidat = kumpulkan_kandidat()
+    pairs = ambil_pairs(list(kandidat.keys()))
+    sekarang_ms = time.time() * 1000
+
+    # Satu token bisa punya banyak pair: ambil yang likuiditas+volume terbesar
+    terbaik = {}
+    for pair in pairs:
+        mint = (pair.get("baseToken") or {}).get("address", "")
+        if mint not in kandidat:
+            continue
+        bobot = (fnum((pair.get("liquidity") or {}).get("usd"))
+                 + fnum((pair.get("volume") or {}).get("h24")))
+        if mint not in terbaik or bobot > terbaik[mint][0]:
+            terbaik[mint] = (bobot, pair)
+
+    hasil = []
+    for mint, (_, pair) in terbaik.items():
+        t = nilai_token(pair, kandidat[mint], sekarang_ms)
+        if t["liq"] is not None and t["liq"] < min_liq:
+            continue
+        if (maks_umur_jam is not None and t["umur_jam"] is not None
+                and t["umur_jam"] > maks_umur_jam):
+            continue
+        hasil.append(t)
+
+    hasil.sort(key=lambda t: t["skor"], reverse=True)
+
+    # RugCheck cuma buat 20 teratas (hemat panggilan API)
+    if pakai_rugcheck:
+        for t in hasil[:20]:
+            terapkan_rugcheck(t)
+            time.sleep(0.2)
+        hasil.sort(key=lambda t: t["skor"], reverse=True)
+
+    # Gerbang grade A: skor tinggi saja tidak cukup. Token dengan
+    # likuiditas < $20rb, RugCheck > 25, atau bendera berat tidak
+    # boleh masuk A seberapa pun bagusnya momentumnya.
+    for t in hasil:
+        berat = any(k in " ".join(t["bendera"]) for k in
+                    ("DUMP", "RUGCHECK BAHAYA", "wash/bot",
+                     "SUDAH PUMP", "MINT AUTHORITY", "FREEZE"))
+        if t["skor"] >= 75 and (berat or (t["liq"] or 0) < 20_000
+                                or (t["rug"] is not None and t["rug"] > 25)):
+            t["skor"] = 74.0
+    hasil.sort(key=lambda t: t["skor"], reverse=True)
+    return hasil
+
+
+def terapkan_rugcheck(t):
+    """Sesuaikan skor token dari laporan RugCheck lengkap."""
+    r = rugcheck(t["mint"])
+    t["rug"] = r["skor"]
+    t["rug_risiko"] = r["risiko"]
+    t["lp_kunci"] = r["lp_kunci"]
+    if r.get("rugged"):
+        t["skor"] = 0.0
+        t["bendera"].append("SUDAH RUG menurut RugCheck")
+        return
+    if r["skor"] is not None:
+        if r["skor"] <= 25:
+            t["skor"] = min(100.0, t["skor"] + 5)
+            t["alasan"].append(f"RugCheck aman ({r['skor']})")
+        elif r["skor"] >= 70:
+            t["skor"] = max(0.0, t["skor"] - 20)
+            t["bendera"].append(f"RUGCHECK BAHAYA ({r['skor']})")
+        elif r["skor"] >= 50:
+            t["skor"] = max(0.0, t["skor"] - 10)
+            t["bendera"].append(f"RugCheck waspada ({r['skor']})")
+    # Authority aktif = dev masih bisa cetak token / bekukan wallet lo
+    if r["mint_auth"]:
+        t["skor"] = max(0.0, t["skor"] - 15)
+        t["bendera"].append("MINT AUTHORITY AKTIF, supply bisa ditambah")
+    if r["freeze_auth"]:
+        t["skor"] = max(0.0, t["skor"] - 15)
+        t["bendera"].append("FREEZE AUTHORITY AKTIF, wallet bisa dibekukan")
+    if r["mint_auth"] is False and r["freeze_auth"] is False:
+        t["alasan"].append("mint+freeze authority mati")
+    # LP terkunci = likuiditas tidak bisa ditarik dev seenaknya
+    if r["lp_kunci"] is not None:
+        if r["lp_kunci"] >= 90:
+            t["skor"] = min(100.0, t["skor"] + 5)
+            t["alasan"].append(f"LP terkunci {r['lp_kunci']:.0f}%")
+        elif r["lp_kunci"] <= 0:
+            t["bendera"].append("LP tidak terkunci")
+    if r["bahaya"] >= 2:
+        t["skor"] = max(0.0, t["skor"] - 10)
+
+
+# ---------------------------------------------------------------- tampilan
+def fmt_usd(x):
+    if x is None:
+        return "?"
+    if x >= 1_000_000:
+        return f"${x/1_000_000:.2f}jt"
+    if x >= 1_000:
+        return f"${x/1_000:.1f}rb"
+    return f"${x:.0f}"
+
+
+def fmt_umur(jam):
+    if jam is None:
+        return "?"
+    if jam < 1:
+        return f"{jam*60:.0f}m"
+    if jam < 48:
+        return f"{jam:.1f}j"
+    return f"{jam/24:.1f}h"
+
+
+def grade(skor):
+    if skor >= 75:
+        return "A"
+    if skor >= 60:
+        return "B"
+    if skor >= 45:
+        return "C"
+    return "D"
+
+
+def peluang(t):
+    """Kategori peluang lanjut naik dari skor + bendera.
+    Ini kategori relatif, BUKAN persen probabilitas: tidak ada yang
+    bisa menjanjikan token meme naik sekian persen. Akurasi nyata
+    diukur lewat mode evaluasi dari catatan prediksi lo sendiri."""
+    berat = any(k in " ".join(t["bendera"]) for k in
+                ("DUMP", "RUGCHECK BAHAYA", "wash/bot", "SUDAH PUMP",
+                 "AUTHORITY AKTIF", "SUDAH RUG"))
+    if berat:
+        return "RENDAH (ada bendera berat)"
+    if t["skor"] >= 75:
+        return "TINGGI relatif"
+    if t["skor"] >= 60:
+        return "SEDANG"
+    if t["skor"] >= 45:
+        return "RENDAH-SEDANG"
+    return "RENDAH"
+
+
+PAKAI_WARNA = True
+
+
+def w(teks, kode):
+    """Bungkus teks dengan warna ANSI kalau warna aktif."""
+    if not PAKAI_WARNA:
+        return str(teks)
+    return f"\033[{kode}m{teks}\033[0m"
+
+
+def w_persen(x):
+    teks = f"{x:+.1f}%"
+    return w(teks, "32" if x > 0 else "31" if x < 0 else "37")
+
+
+def w_grade(skor):
+    g = grade(skor)
+    kode = {"A": "1;42;30", "B": "1;46;30",
+            "C": "1;43;30", "D": "1;41;37"}[g]
+    return w(f" {g} {skor:.0f} ", kode)
+
+
+def w_peluang(t):
+    p = peluang(t)
+    if p.startswith("TINGGI"):
+        return w(p, "1;32")
+    if p == "SEDANG":
+        return w(p, "1;36")
+    if "berat" in p:
+        return w(p, "1;31")
+    return w(p, "33")
+
+
+def baris_bungkus(awalan, isi, kode):
+    lebar = max(40, min(shutil.get_terminal_size().columns, 100))
+    for baris in textwrap.wrap(isi, width=lebar - len(awalan)):
+        print(w(awalan, kode) + w(baris, kode))
+        awalan = " " * len(awalan)
+
+
+def tampilkan(hasil, top):
+    jam = datetime.now().strftime("%H:%M:%S")
+    lebar = max(40, min(shutil.get_terminal_size().columns, 100))
+    judul = f" SOLANA MEME SCAN  {jam}  |  {len(hasil)} lolos saring "
+    print()
+    print(w("╔" + "═" * (lebar - 2) + "╗", "1;36"))
+    print(w("║" + judul.center(lebar - 2) + "║", "1;36"))
+    print(w("╚" + "═" * (lebar - 2) + "╝", "1;36"))
+    if not hasil:
+        print(w("Tidak ada yang lolos saring. Coba turunkan --min-liq.",
+                "33"))
+        return
+    for i, t in enumerate(hasil[:top], 1):
+        rug = (w(f"rug:{t['rug']}", "32" if t["rug"] <= 25 else
+                 "33" if t["rug"] < 70 else "1;31")
+               if t["rug"] is not None else w("rug:?", "2"))
+        print()
+        print(f"{w(f'{i:>2}.', '1;37')} {w_grade(t['skor'])} "
+              f"{w(t['simbol'], '1;37')} "
+              f"{w(t['nama'][:24], '2')} "
+              f"{w('@' + t['dex'], '36')} {rug}")
+        def sel(label, nilai, lebar, kode="1;37"):
+            nilai = str(nilai)
+            return (w(label, "2") + " " + w(nilai, kode)
+                    + " " * max(1, lebar - len(nilai)))
+
+        def sel_persen(label, x, lebar=12):
+            nilai = f"{x:+.1f}%"
+            return (w(label, "2") + " " + w_persen(x)
+                    + " " * max(1, lebar - len(nilai)))
+
+        print("    " + sel("liq", fmt_usd(t["liq"]), 10)
+              + sel("vol1j", fmt_usd(t["vol1"]), 10)
+              + sel("mcap", fmt_usd(t["mcap"]), 10)
+              + w("umur", "2") + " " + fmt_umur(t["umur_jam"]))
+        print("    " + sel_persen("5m", t["chg5"])
+              + sel_persen("1j", t["chg1"])
+              + sel_persen("6j", t["chg6"])
+              + w("beli/jual", "2") + " "
+              + w(t["buys1"], "32") + "/" + w(t["sells1"], "31"))
+        if t["harga"] > 0:
+            target = "$" + format(t["harga"] * 1.7, ".8g")
+            print(f"    {w('peluang', '2')} {w_peluang(t)}  "
+                  f"{w('harga', '2')} ${t['harga']:.8g} "
+                  f"{w('-> +70%', '2')} {w(target, '1;32')}")
+        if t["alasan"]:
+            baris_bungkus("    + ", ", ".join(t["alasan"]), "32")
+        if t["bendera"]:
+            baris_bungkus("    ! ", ", ".join(t["bendera"]), "31")
+        if t["rug_risiko"]:
+            baris_bungkus("    ! ", "RugCheck: "
+                          + ", ".join(t["rug_risiko"][:4]), "33")
+        print(w(f"    {t['mint']}", "2"))
+        if t["url"]:
+            print(w(f"    {t['url']}", "34"))
+        print(w("    " + "─" * (lebar - 4), "2"))
+    print(w("Ingat: skor = layak dilihat, BUKAN sinyal beli. "
+            "Cek holder & authority sebelum apa pun.", "1;33"))
+
+
+def simpan_csv(hasil, berkas):
+    baru = not os.path.exists(berkas)
+    with open(berkas, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if baru:
+            w.writerow(["waktu", "skor", "simbol", "mint", "liq", "vol1",
+                        "mcap", "chg1", "umur_jam", "rug"])
+        waktu = datetime.now(timezone.utc).isoformat()
+        for t in hasil:
+            w.writerow([waktu, f"{t['skor']:.0f}", t["simbol"], t["mint"],
+                        t["liq"], t["vol1"], t["mcap"], t["chg1"],
+                        t["umur_jam"], t["rug"]])
+
+
+def notif_termux(judul, isi):
+    if shutil.which("termux-notification"):
+        subprocess.run(["termux-notification", "--title", judul,
+                        "--content", isi], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def cek_satu(mint):
+    pairs = ambil_pairs([mint])
+    if not pairs:
+        print("Token tidak ditemukan di DexScreener.")
+        return
+    info = {"sumber": set(), "reserve": None, "boost": 0.0}
+    hasil = [nilai_token(p, info, time.time() * 1000) for p in pairs]
+    hasil.sort(key=lambda t: t["skor"], reverse=True)
+    terapkan_rugcheck(hasil[0])
+    tampilkan(hasil[:1], 1)
+
+
+BERKAS_PREDIKSI = "prediksi.csv"
+
+
+def catat_prediksi(hasil, skor_min=60):
+    """Catat kandidat skor >= skor_min + harga sekarang, supaya nanti
+    bisa dievaluasi: beneran naik berapa persen? Ini satu-satunya
+    cara jujur mengukur akurasi scanner, bukan klaim."""
+    lama = []
+    if os.path.exists(BERKAS_PREDIKSI):
+        with open(BERKAS_PREDIKSI, encoding="utf-8") as f:
+            lama = list(csv.DictReader(f))
+    sekarang = time.time()
+    baru = 0
+    with open(BERKAS_PREDIKSI, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if not lama:
+            w.writerow(["epoch", "waktu", "skor", "simbol", "mint",
+                        "harga", "liq", "mcap"])
+        for t in hasil:
+            if t["skor"] < skor_min or t["harga"] <= 0:
+                continue
+            # jangan catat mint yang sama dua kali dalam 1 jam
+            if any(r["mint"] == t["mint"]
+                   and sekarang - fnum(r["epoch"]) < 3600 for r in lama):
+                continue
+            w.writerow([int(sekarang),
+                        datetime.now().strftime("%Y-%m-%d %H:%M"),
+                        f"{t['skor']:.0f}", t["simbol"], t["mint"],
+                        t["harga"], t["liq"], t["mcap"]])
+            baru += 1
+    if baru:
+        print(f"({baru} prediksi dicatat ke {BERKAS_PREDIKSI}, "
+              f"cek hasilnya nanti: python solscan.py evaluasi)")
+
+
+def evaluasi():
+    """Ukur akurasi nyata: bandingkan harga saat dicatat vs sekarang."""
+    if not os.path.exists(BERKAS_PREDIKSI):
+        print("Belum ada prediksi.csv. Jalanin scan dulu, "
+              "prediksi otomatis dicatat.")
+        return
+    with open(BERKAS_PREDIKSI, encoding="utf-8") as f:
+        baris = list(csv.DictReader(f))
+    if not baris:
+        print("prediksi.csv kosong.")
+        return
+    mints = list({r["mint"] for r in baris})
+    harga_kini = {}
+    for pair in ambil_pairs(mints):
+        mint = (pair.get("baseToken") or {}).get("address", "")
+        harga = fnum(pair.get("priceUsd"))
+        if harga > 0:
+            harga_kini[mint] = max(harga_kini.get(mint, 0), harga)
+    sekarang = time.time()
+    perubahan = []
+    print(f"\n=== EVALUASI {len(baris)} PREDIKSI ===")
+    for r in baris:
+        kini = harga_kini.get(r["mint"])
+        awal = fnum(r["harga"])
+        umur_jam = (sekarang - fnum(r["epoch"])) / 3600
+        if not kini or awal <= 0:
+            print(f"{r['simbol']:12s} skor {r['skor']:>3s} "
+                  f"umur {umur_jam:5.1f}j  harga kini tidak terbaca "
+                  f"(mungkin sudah mati)")
+            perubahan.append(-100.0)
+            continue
+        pct = (kini / awal - 1) * 100
+        perubahan.append(pct)
+        print(f"{r['simbol']:12s} skor {r['skor']:>3s} "
+              f"umur {umur_jam:5.1f}j  {pct:+8.1f}%")
+    n = len(perubahan)
+    urut = sorted(perubahan)
+    median = urut[n // 2] if n % 2 else (urut[n // 2 - 1] + urut[n // 2]) / 2
+    for ambang in (0, 20, 50, 70):
+        kena = sum(1 for p in perubahan if p >= ambang)
+        print(f"naik >= {ambang:3d}% : {kena}/{n} = {kena/n:.0%}")
+    print(f"median perubahan: {median:+.1f}% | "
+          f"terbaik {max(perubahan):+.1f}% | terburuk {min(perubahan):+.1f}%")
+    print("Catatan: prediksi berumur < 6 jam belum final, "
+          "evaluasi lagi besok buat angka yang lebih adil.")
+
+
+HURUF_BESAR = {
+    "M": ["█   █", "██ ██", "█ █ █", "█   █", "█   █"],
+    "A": [" ███ ", "█   █", "█████", "█   █", "█   █"],
+    "D": ["████ ", "█   █", "█   █", "█   █", "████ "],
+    "I": ["█████", "  █  ", "  █  ", "  █  ", "█████"],
+    "N": ["█   █", "██  █", "█ █ █", "█  ██", "█   █"],
+    "Z": ["█████", "   █ ", "  █  ", " █   ", "█████"],
+    "G": [" ████", "█    ", "█  ██", "█   █", " ███ "],
+    "O": [" ███ ", "█   █", "█   █", "█   █", " ███ "],
+}
+
+
+def banner():
+    """Layar pembuka: MADINZGOD segede gaban di tengah atas."""
+    if sys.stdout.isatty():
+        print("\033[2J\033[H", end="")  # pindah ke layar/menu baru
+    lebar = shutil.get_terminal_size().columns
+    kata = "MADINZGOD"
+    warna_baris = ["1;36", "1;32", "1;33", "1;32", "1;36"]
+    for baris in range(5):
+        teks = " ".join(HURUF_BESAR[h][baris] for h in kata)
+        print(w(teks.center(lebar), warna_baris[baris]))
+    print()
+    print(w("SOLANA MEME COIN SCANNER".center(lebar), "1;37"))
+    print(w("saring peluang - bukan sinyal beli".center(lebar), "2"))
+    print(w("═" * min(lebar, 60), "36"))
+
+
+def jalankan_scan(top=15, min_liq=3000, baru=False, watch=0,
+                  pakai_rugcheck=True, alert=False, save=None):
+    maks_umur = 6 if baru else None
+    sudah_alert = set()
+    while True:
+        try:
+            hasil = scan(min_liq=min_liq, maks_umur_jam=maks_umur,
+                         pakai_rugcheck=pakai_rugcheck)
+        except Exception as e:
+            print(w(f"Gagal scan: {e}. Cek koneksi internet.", "31"))
+            if not watch:
+                return 1
+            time.sleep(watch)
+            continue
+        tampilkan(hasil, top)
+        catat_prediksi(hasil)
+        if save:
+            simpan_csv(hasil, save)
+        if alert:
+            for t in hasil:
+                if t["skor"] >= 75 and t["mint"] not in sudah_alert:
+                    sudah_alert.add(t["mint"])
+                    notif_termux(
+                        f"Solscan: {t['simbol']} skor {t['skor']:.0f}",
+                        f"liq {fmt_usd(t['liq'])} vol1j {fmt_usd(t['vol1'])} "
+                        f"1j {t['chg1']:+.0f}% - cek dulu, bukan sinyal beli")
+        if not watch:
+            return 0
+        print(w(f"\n--- scan ulang {watch} detik lagi "
+                f"(Ctrl+C berhenti) ---", "2"))
+        try:
+            time.sleep(watch)
+        except KeyboardInterrupt:
+            print("\nBerhenti.")
+            return 0
+
+
+def menu():
+    while True:
+        banner()
+        print()
+        pilihan = [
+            ("1", "Scan sekarang", "15 kandidat teratas"),
+            ("2", "Scan token baru", "umur di bawah 6 jam"),
+            ("3", "Pantau terus", "scan ulang tiap 60 detik + alert"),
+            ("4", "Evaluasi prediksi", "ukur akurasi naik 0/20/50/70%"),
+            ("5", "Cek satu token", "tempel alamat mint"),
+            ("0", "Keluar", ""),
+        ]
+        for nomor, judul, ket in pilihan:
+            print(f"  {w('[' + nomor + ']', '1;36')} "
+                  f"{w(judul, '1;37')}"
+                  + " " * max(1, 22 - len(judul)) + w(ket, "2"))
+        print()
+        try:
+            jawab = input(w("  Pilih menu: ", "1;33")).strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nKeluar.")
+            return 0
+        if jawab == "0":
+            print(w("Sampai jumpa, MADINZGOD.", "1;32"))
+            return 0
+        elif jawab == "1":
+            jalankan_scan()
+        elif jawab == "2":
+            jalankan_scan(baru=True)
+        elif jawab == "3":
+            jalankan_scan(watch=60, alert=True)
+        elif jawab == "4":
+            evaluasi()
+        elif jawab == "5":
+            mint = input(w("  Alamat mint: ", "1;33")).strip()
+            if mint:
+                cek_satu(mint)
+        else:
+            print(w("Pilihan tidak dikenal, ketik angka 0-5.", "31"))
+            time.sleep(1)
+            continue
+        try:
+            input(w("\n  Tekan Enter buat balik ke menu...", "2"))
+        except (EOFError, KeyboardInterrupt):
+            return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Scanner peluang meme coin Solana (Termux, tanpa API key)")
+    ap.add_argument("--top", type=int, default=15,
+                    help="jumlah ditampilkan (default 15)")
+    ap.add_argument("--min-liq", type=float, default=3000,
+                    help="likuiditas minimum USD (default 3000)")
+    ap.add_argument("--baru", action="store_true",
+                    help="fokus token umur < 6 jam")
+    ap.add_argument("--watch", type=int, default=0, metavar="DETIK",
+                    help="scan ulang tiap N detik (Ctrl+C berhenti)")
+    ap.add_argument("--save", metavar="BERKAS",
+                    help="simpan hasil ke CSV")
+    ap.add_argument("--no-rugcheck", action="store_true",
+                    help="lewati cek RugCheck (lebih cepat)")
+    ap.add_argument("--alert", action="store_true",
+                    help="notifikasi Termux kalau ada skor >= 75 baru")
+    ap.add_argument("--no-color", action="store_true",
+                    help="matikan warna (buat simpan output ke file)")
+    ap.add_argument("perintah", nargs="?", help="isi 'cek' buat cek 1 token")
+    ap.add_argument("mint", nargs="?", help="alamat mint token")
+    args = ap.parse_args()
+
+    global PAKAI_WARNA
+    PAKAI_WARNA = not args.no_color and sys.stdout.isatty()
+
+    if args.perintah == "cek":
+        if not args.mint:
+            print("Pakai: python solscan.py cek <alamat_mint>")
+            return 2
+        cek_satu(args.mint.strip())
+        return 0
+    if args.perintah == "evaluasi":
+        evaluasi()
+        return 0
+    if len(sys.argv) == 1:
+        return menu()
+
+    return jalankan_scan(top=args.top, min_liq=args.min_liq,
+                         baru=args.baru, watch=args.watch,
+                         pakai_rugcheck=not args.no_rugcheck,
+                         alert=args.alert, save=args.save)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("\nBerhenti.")
