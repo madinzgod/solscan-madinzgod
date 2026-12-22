@@ -613,8 +613,7 @@ def len_terlihat(teks):
 
 
 def kaki_tampilan():
-    print(w("Ingat: skor = layak dilihat, BUKAN sinyal beli.", C_KUNING))
-    print(w("Cek holder & authority sebelum apa pun.", C_KUNING))
+    pass
 
 
 def tampilkan(hasil, top):
@@ -713,9 +712,7 @@ def catat_prediksi(hasil, skor_min=60):
                         f"{t['skor']:.0f}", t["simbol"], t["mint"],
                         t["harga"], t["liq"], t["mcap"]])
             baru += 1
-    if baru:
-        print(f"({baru} prediksi dicatat ke {BERKAS_PREDIKSI}, "
-              f"cek hasilnya nanti: python solscan.py evaluasi)")
+    # prediksi tetap dicatat diam-diam buat mode evaluasi
 
 
 def evaluasi():
