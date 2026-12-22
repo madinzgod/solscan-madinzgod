@@ -27,6 +27,7 @@ langsung dibeli. Uang yang dipakai harus uang yang rela hilang.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import json
 import math
@@ -91,25 +92,27 @@ def kumpulkan_kandidat():
             k["reserve"] = max(k["reserve"] or 0.0, reserve)
         k["boost"] = max(k["boost"], boost)
 
-    # 1) DexScreener: profile token terbaru (yang pasang info/sosial)
-    for item in aman(lambda: ambil_json(
-            "https://api.dexscreener.com/token-profiles/latest/v1"), []):
+    # Semua sumber diambil BARENGAN, bukan antri satu-satu
+    url_sumber = {
+        "profile": "https://api.dexscreener.com/token-profiles/latest/v1",
+        "boost": "https://api.dexscreener.com/token-boosts/latest/v1",
+        "pool-baru": "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1",
+        "trending": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?page=1",
+    }
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        masa = {nama: ex.submit(aman, lambda u=url: ambil_json(u), [])
+                for nama, url in url_sumber.items()}
+        data_sumber = {nama: f.result() for nama, f in masa.items()}
+
+    for item in data_sumber["profile"] or []:
         if item.get("chainId") == "solana":
             tambah(item.get("tokenAddress"), "profile")
-
-    # 2) DexScreener: token yang lagi di-boost (ada yang bayar promosi)
-    for item in aman(lambda: ambil_json(
-            "https://api.dexscreener.com/token-boosts/latest/v1"), []):
+    for item in data_sumber["boost"] or []:
         if item.get("chainId") == "solana":
             tambah(item.get("tokenAddress"), "boost",
                    boost=fnum(item.get("totalAmount")))
-
-    # 3) GeckoTerminal: pool baru + trending
-    for jalur, nama in (("new_pools", "pool-baru"),
-                        ("trending_pools", "trending")):
-        data = aman(lambda j=jalur: ambil_json(
-            f"https://api.geckoterminal.com/api/v2/networks/solana/{j}?page=1"),
-            {})
+    for nama in ("pool-baru", "trending"):
+        data = data_sumber[nama] or {}
         for pool in data.get("data", []):
             rel = pool.get("relationships", {})
             base_id = (rel.get("base_token", {}).get("data", {})
@@ -123,15 +126,17 @@ def kumpulkan_kandidat():
 
 
 def ambil_pairs(mints):
-    """Ambil data pair DexScreener per batch 30 alamat."""
+    """Ambil data pair DexScreener per batch 30 alamat, barengan."""
+    batchs = [",".join(mints[i:i + 30])
+              for i in range(0, len(mints), 30)]
     pairs = []
-    for i in range(0, len(mints), 30):
-        batch = ",".join(mints[i:i + 30])
-        hasil = aman(lambda b=batch: ambil_json(
-            f"https://api.dexscreener.com/tokens/v1/solana/{b}"), [])
-        if isinstance(hasil, list):
-            pairs.extend(hasil)
-        time.sleep(0.3)  # sopan ke API gratis
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        for hasil in ex.map(
+                lambda b: aman(lambda: ambil_json(
+                    f"https://api.dexscreener.com/tokens/v1/solana/{b}"),
+                    []), batchs):
+            if isinstance(hasil, list):
+                pairs.extend(hasil)
     return pairs
 
 
@@ -369,9 +374,8 @@ def scan(min_liq=3000, maks_umur_jam=None, pakai_rugcheck=True):
 
     # RugCheck cuma buat 20 teratas (hemat panggilan API)
     if pakai_rugcheck:
-        for t in hasil[:20]:
-            terapkan_rugcheck(t)
-            time.sleep(0.2)
+        with ThreadPoolExecutor(max_workers=10) as ex:
+            list(ex.map(terapkan_rugcheck, hasil[:20]))
         hasil.sort(key=lambda t: t["skor"], reverse=True)
 
     # Gerbang grade A: skor tinggi saja tidak cukup. Token dengan
